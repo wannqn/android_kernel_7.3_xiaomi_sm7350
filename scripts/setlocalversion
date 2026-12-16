@@ -209,4 +209,6 @@ elif [ "${LOCALVERSION+set}" != "set" ]; then
 	scm_version="$(scm_version --short)"
 fi
 
-echo "${KERNELVERSION}${file_localversion}${config_localversion}${LOCALVERSION}${scm_version}"
+# redwood: use the downstream release suffix, like the 5.4 and 6.18 builds,
+# with the android18 tag of the ACK branch it is built from.
+echo "${KERNELVERSION}-android18-downstream"
