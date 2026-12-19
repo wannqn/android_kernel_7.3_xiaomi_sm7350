@@ -202,3 +202,4 @@ obj-$(CONFIG_S390)		+= s390/
 # Qualcomm drivers include headers as "drivers/..." and "kernel/..."
 subdir-ccflags-y += -I$(srctree)
 obj-y += eom/
+
