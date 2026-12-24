@@ -50,7 +50,7 @@ the output is in `../redwood-73-build/dist`:
 
 | File | What it is |
 |---|---|
-| `Downstream-kernel-<version>-redwood-b<N>-<date>.zip` | Flashable zip: kernel, all modules, dtbo |
+| `Downstream-kernel-<version>-redwood-b<N>-<date>.zip` | Flashable zip: kernel, all modules, dtbo, |
 | `Image` | The kernel |
 | `dtbo.img` | redwood's board overlay |
 | `modules/` | All 282 modules, stripped, with `modules.load` and the `depmod` files |

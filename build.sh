@@ -164,8 +164,9 @@ need_kernel() {
 step_kernel() {
 	need_tools
 	mkdir -p "$OUT" "$LOGS"
-	log "Configuring: gki_defconfig + vendor/redwood.config"
-	kmake -s gki_defconfig vendor/redwood.config
+	local configs=(gki_defconfig vendor/redwood.config)
+	log "Configuring: ${configs[*]}"
+	kmake -s "${configs[@]}"
 	grep -q '^CONFIG_RUST=y' "$OUT/.config" ||
 		die "Kconfig turned CONFIG_RUST off (no ashmem, no Rust Binder). Check: make O=$OUT LLVM=1 rustavailable"
 	log "Building Image and in-tree modules with $JOBS jobs (log: $LOGS/kernel.log)"
