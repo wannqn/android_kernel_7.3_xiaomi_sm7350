@@ -50,7 +50,7 @@ the output is in `../redwood-73-build/dist`:
 
 | File | What it is |
 |---|---|
-| `Downstream-kernel-<version>-redwood-b<N>-<date>.zip` | Flashable zip: kernel, all modules, dtbo, |
+| `Downstream-kernel-<version>-redwood-b<N>-<date>.zip` | Flashable zip: kernel, all modules and dtbo |
 | `Image` | The kernel |
 | `dtbo.img` | redwood's board overlay |
 | `modules/` | All 282 modules, stripped, with `modules.load` and the `depmod` files |
@@ -68,7 +68,7 @@ changing one:
 | `kernel` | Configures with `gki_defconfig` + `vendor/redwood.config`, builds `Image` and the in-tree modules |
 | `modules` | Clones redwood-7.3-modules (once), builds the vendor modules, collects all 282 into `dist/modules` |
 | `dtbo` | Clones redwood-7.3-devicetrees (once), builds `dist/dtbo.img` |
-| `zip` | Packs `Image`, `dtbo.img`, the modules into the AnyKernel3 zip |
+| `zip` | Packs `Image`, `dtbo.img` and the modules into the AnyKernel3 zip |
 | `clean` | Deletes the build output. The toolchain and the cloned sources stay |
 
 ```sh
