@@ -6,6 +6,7 @@
 #ifndef UFS_QCOM_H_
 #define UFS_QCOM_H_
 
+#include <linux/msi.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
 #include <linux/reset.h>
@@ -633,6 +634,7 @@ struct ufs_qcom_host {
 	bool enforce_high_irq_cpus;
 	bool cap_hs_gear_limit;
 	bool phy_retention;
+	struct msi_msg esi_msg;
 
 	bool bypass_pbl_rst_wa;
 	atomic_t cqhp_update_pending;
