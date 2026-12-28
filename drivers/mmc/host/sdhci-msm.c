@@ -211,7 +211,9 @@
 	msm_host->var_ops->msm_writel_relaxed(val, host, offset)
 
 /* CQHCI vendor specific registers */
+#define CQE_V5_VENDOR_CFG	0x900
 #define CQHCI_VENDOR_CFG1	0xA00
+#define CMDQ_SEND_STATUS_TRIGGER	BIT(31)
 #define CQHCI_VENDOR_DIS_RST_ON_CQ_EN	(0x3 << 13)
 #define RCLK_TOGGLE BIT(1)
 
@@ -3296,7 +3298,7 @@ static u32 sdhci_msm_cqe_irq(struct sdhci_host *host, u32 intmask)
 	if (!sdhci_cqe_irq(host, intmask, &cmd_error, &data_error))
 		return intmask;
 
-	cqhci_irq(host->mmc, intmask, cmd_error, data_error);
+	cqhci_irq(host->mmc, cmd_error, data_error);
 	return 0;
 }
 
@@ -5369,7 +5371,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	ret = mmc_of_parse(host->mmc);
 	if (ret)
-		goto pltfm_free;
+		goto ret;
 
 	if (pdev->dev.of_node) {
 		ret = of_alias_get_id(pdev->dev.of_node, "mmc");
@@ -5401,14 +5403,14 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 				&msm_host->pd_list);
 		if (ret < 0) {
 			dev_err(&pdev->dev, "Domain attach failed with err=%d\n", ret);
-			goto pltfm_free;
+			goto ret;
 		}
 
 		ret = sdhci_msm_fmr_power_state(&pdev->dev, true);
 		if (ret) {
 			dev_err(&pdev->dev, "sdhci_msm_power_state failed with err=%d\n", ret);
 			dev_pm_domain_detach_list(msm_host->pd_list);
-			goto pltfm_free;
+			goto ret;
 		}
 
 		/*
@@ -5421,7 +5423,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	ret = sdhci_msm_populate_pdata(dev, msm_host);
 	if (ret) {
 		dev_err(&pdev->dev, "DT parsing error\n");
-		goto pltfm_free;
+		goto ret;
 	}
 
 	sdhci_msm_gcc_reset(&pdev->dev, host);
@@ -5431,7 +5433,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	ret = sdhci_msm_setup_clocks_and_bus(msm_host);
 	if (ret)
-		goto pltfm_free;
+		goto ret;
 
 	/* Setup regulators */
 	ret = sdhci_msm_vreg_init(&pdev->dev, msm_host, true);
@@ -5540,8 +5542,7 @@ bus_clk_deinit:
 	dev_pm_opp_put_clkname(msm_host->opp_token);
 	if (!IS_ERR(msm_host->bus_clk))
 		clk_disable_unprepare(msm_host->bus_clk);
-pltfm_free:
-	sdhci_pltfm_free(pdev);
+ret:
 	return ret;
 }
 
@@ -5607,7 +5608,6 @@ skip_removing_qos:
 		sdhci_msm_bus_get_and_set_vote(host, 0);
 		sdhci_msm_bus_unregister(&pdev->dev, msm_host);
 	}
-	sdhci_pltfm_free(pdev);
 }
 
 void sdhci_msm_toggle_dat1_gpio(struct sdio_func *func)
@@ -5778,7 +5778,7 @@ static const struct dev_pm_ops sdhci_msm_pm_ops = {
 
 static struct platform_driver sdhci_msm_driver = {
 	.probe = sdhci_msm_probe,
-	.remove_new = sdhci_msm_remove,
+	.remove = sdhci_msm_remove,
 	.driver = {
 		   .name = "sdhci_msm",
 		   .probe_type = PROBE_PREFER_ASYNCHRONOUS,

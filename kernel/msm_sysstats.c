@@ -20,7 +20,7 @@
 #include <linux/dma-buf.h>
 #include <linux/dma-resv.h>
 
-#include <linux/qcom_dma_heap.h>
+#include <linux/mutex.h>
 
 struct tgid_iter {
 	unsigned int tgid;
@@ -30,6 +30,7 @@ struct tgid_iter {
 static struct genl_family family;
 
 static u64 (*sysstats_kgsl_get_stats)(pid_t pid);
+static DEFINE_MUTEX(sysstats_kgsl_lock);
 
 static DEFINE_PER_CPU(__u32, sysstats_seqnum);
 #define SYSSTATS_CMD_ATTR_MAX 3
@@ -37,24 +38,31 @@ static const struct nla_policy sysstats_cmd_get_policy[SYSSTATS_CMD_ATTR_MAX + 1
 	[SYSSTATS_TASK_CMD_ATTR_PID]  = { .type = NLA_U32 },
 	[SYSSTATS_TASK_CMD_ATTR_FOREACH]  = { .type = NLA_U32 },
 	[SYSSTATS_TASK_CMD_ATTR_PIDS_OF_NAME] = { .type = NLA_NUL_STRING}};
-/*
- * The below dummy function is a means to get rid of calling
- * callbacks with out any external sync.
- */
+/* Serialize callbacks with unregister, including GPU module removal. */
 static u64 sysstats_kgsl_stats(pid_t pid)
 {
-	return 0;
+	u64 stats = 0;
+
+	mutex_lock(&sysstats_kgsl_lock);
+	if (sysstats_kgsl_get_stats)
+		stats = sysstats_kgsl_get_stats(pid);
+	mutex_unlock(&sysstats_kgsl_lock);
+	return stats;
 }
 
 void sysstats_register_kgsl_stats_cb(u64 (*cb)(pid_t pid))
 {
+	mutex_lock(&sysstats_kgsl_lock);
 	sysstats_kgsl_get_stats = cb;
+	mutex_unlock(&sysstats_kgsl_lock);
 }
 EXPORT_SYMBOL_GPL(sysstats_register_kgsl_stats_cb);
 
 void sysstats_unregister_kgsl_stats_cb(void)
 {
-	sysstats_kgsl_get_stats = sysstats_kgsl_stats;
+	mutex_lock(&sysstats_kgsl_lock);
+	sysstats_kgsl_get_stats = NULL;
+	mutex_unlock(&sysstats_kgsl_lock);
 }
 EXPORT_SYMBOL_GPL(sysstats_unregister_kgsl_stats_cb);
 
@@ -170,7 +178,7 @@ static int get_dma_info(const void *data, struct file *file, unsigned int n)
 	struct dma_buf *dmabuf;
 	unsigned long *size = (unsigned long *)data;
 
-	if (!qcom_is_dma_buf_file(file))
+	if (!is_dma_buf_file(file))
 		return 0;
 
 	dmabuf = (struct dma_buf *)file->private_data;
@@ -222,7 +230,7 @@ static unsigned long get_system_unreclaimble_info(void)
 	rcu_read_unlock();
 
 	/* Account the kgsl information. */
-	size += sysstats_kgsl_get_stats(-1) >> PAGE_SHIFT;
+	size += sysstats_kgsl_stats(-1) >> PAGE_SHIFT;
 
 	return size;
 }
@@ -300,7 +308,7 @@ static int sysstats_task_cmd_attr_pid(struct genl_info *info)
 		task_unlock(p);
 	}
 
-	stats->unreclaimable += sysstats_kgsl_get_stats(stats->pid) >> 10;
+	stats->unreclaimable += sysstats_kgsl_stats(stats->pid) >> 10;
 
 	task_cputime(tsk, &utime, &stime);
 	stats->utime = div_u64(utime, NSEC_PER_USEC);
@@ -570,7 +578,7 @@ static void sysstats_fill_zoneinfo(struct sysstats_mem *stats)
 	}
 	stats->zram_compressed = K(zspages);
 }
-#elif
+#else
 static void sysstats_fill_zoneinfo(struct sysstats_mem *stats)
 {
 }
@@ -581,16 +589,10 @@ static void sysstats_build(struct sysstats_mem *stats)
 	struct sysinfo i;
 
 	si_meminfo(&i);
-#ifndef CONFIG_MSM_SYSSTATS_STUB_NONEXPORTED_SYMBOLS
 	si_swapinfo(&i);
 	stats->swap_used = K(i.totalswap - i.freeswap);
 	stats->swap_total = K(i.totalswap);
-	stats->vmalloc_total = K(vmalloc_nr_pages());
-#else
-	stats->swap_used = 0;
-	stats->swap_total = 0;
-	stats->vmalloc_total = 0;
-#endif
+	stats->vmalloc_total = K(global_node_page_state(NR_VMALLOC));
 	stats->memtotal = K(i.totalram);
 	stats->misc_reclaimable =
 		K(global_node_page_state(NR_KERNEL_MISC_RECLAIMABLE));
@@ -684,7 +686,6 @@ static int __init sysstats_init(void)
 	if (rc)
 		return rc;
 
-	sysstats_register_kgsl_stats_cb(sysstats_kgsl_stats);
 	pr_info("registered sysstats version %d\n", SYSSTATS_GENL_VERSION);
 	return 0;
 }
@@ -697,4 +698,5 @@ static void __exit sysstats_exit(void)
 module_init(sysstats_init);
 module_exit(sysstats_exit);
 MODULE_IMPORT_NS("MINIDUMP");
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL");

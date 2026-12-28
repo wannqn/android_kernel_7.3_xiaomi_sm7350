@@ -223,6 +223,15 @@ config THREAD_INFO_IN_TASK
 
 menu "General setup"
 
+config MSM_SYSSTATS
+	bool "Export Qualcomm system/task statistics through netlink"
+	depends on NET && MULTIUSER && DMA_SHARED_BUFFER
+	help
+	  Export actual system and task memory statistics through generic
+	  netlink. Built in so core VM counters do not need artificial module
+	  exports. KGSL can register its statistics callbacks as a module.
+
+
 config BROKEN
 	bool
 	help

@@ -7515,6 +7515,9 @@ int msm_pcie_enumerate(u32 rc_idx)
 		ret = msm_msi_init(&dev->pdev->dev);
 		if (ret)
 			goto out;
+
+		dev_set_msi_domain(&bridge->dev,
+				   dev_get_msi_domain(&dev->pdev->dev));
 	}
 
 	bus = resource_list_first_type(&bridge->windows, IORESOURCE_BUS);
@@ -7522,7 +7525,7 @@ int msm_pcie_enumerate(u32 rc_idx)
 		PCIE_ERR(dev, "PCIe: RC%d: Fetching bus resource failed\n",
 			dev->rc_idx);
 		ret = -ENODEV;
-		goto out;
+		goto out_msi_init_cleanup;
 	}
 
 	cfg = pci_ecam_create(&dev->pdev->dev,
@@ -7532,7 +7535,7 @@ int msm_pcie_enumerate(u32 rc_idx)
 		PCIE_ERR(dev, "PCIe: RC%d: ECAM creation failed\n",
 			dev->rc_idx);
 		ret = PTR_ERR(cfg);
-		goto out;
+		goto out_msi_init_cleanup;
 	}
 
 	cfg->priv = dev;
@@ -7543,7 +7546,7 @@ int msm_pcie_enumerate(u32 rc_idx)
 	if (ret) {
 		PCIE_ERR(dev, "PCIe: RC%d: pci_host_probe failed %d\n",
 							dev->rc_idx, ret);
-		goto out;
+		goto out_msi_init_cleanup;
 	}
 
 	dev->enumerated = true;
@@ -7561,7 +7564,7 @@ int msm_pcie_enumerate(u32 rc_idx)
 	domain_nr = of_get_pci_domain_nr(dev->pdev->dev.of_node);
 	if (domain_nr < 0) {
 		ret = -EINVAL;
-		goto out;
+		goto out_msi_cleanup;
 	}
 
 	/*
@@ -7573,7 +7576,7 @@ int msm_pcie_enumerate(u32 rc_idx)
 		PCIE_ERR(dev, "PCIe: RC%d: Did not find PCI device.\n",
 			dev->rc_idx);
 		ret = -ENODEV;
-		goto out;
+		goto out_msi_cleanup;
 	} else {
 		dev->dev = pcidev;
 		/* Cache MSI domain once for SPI based MSI (i.e. non-LPI) related functionality. */
@@ -7581,7 +7584,7 @@ int msm_pcie_enumerate(u32 rc_idx)
 			unsigned long flags;
 
 			spin_lock_irqsave(&dev->cfg_lock, flags);
-			dev->msm_msi_domain = dev_get_msi_domain(&dev->dev->dev);
+			dev->msm_msi_domain = dev_get_msi_domain(&dev->pdev->dev);
 			spin_unlock_irqrestore(&dev->cfg_lock, flags);
 			if (!dev->msm_msi_domain) {
 				PCIE_ERR(dev, "PCIe: RC%d: MSI domain not available\n",
@@ -7614,15 +7617,19 @@ out:
 	return ret;
 
 out_msi_cleanup:
+	/* Free PCI device irq domains before removing the MSI parent. */
+	pci_stop_root_bus(bridge->bus);
+	pci_remove_root_bus(bridge->bus);
+	dev->enumerated = false;
+	dev->dev = NULL;
+	pci_dev_put(pcidev);
+out_msi_init_cleanup:
 	if (!dev->lpi_enable) {
+		dev_set_msi_domain(&bridge->dev, NULL);
 		msm_msi_deinit(&dev->pdev->dev);
 		dev->msm_msi_domain = NULL;
 	}
-
-	pci_dev_put(pcidev);
-	mutex_unlock(&dev->enumerate_lock);
-
-	return ret;
+	goto out;
 }
 EXPORT_SYMBOL(msm_pcie_enumerate);
 
@@ -7646,18 +7653,20 @@ int msm_pcie_deenumerate(u32 rc_idx)
 		cancel_work_sync(&dev->link_recover_wq);
 	}
 
-	spin_lock_irqsave(&dev->cfg_lock, dev->irqsave_flags);
-	dev->cfg_access = false;
-	spin_unlock_irqrestore(&dev->cfg_lock, dev->irqsave_flags);
+	/* Endpoint drivers release their vectors while PCI config is accessible. */
+	pci_stop_root_bus(bridge->bus);
+	pci_remove_root_bus(bridge->bus);
 
-	/* Deinitialize MSI and drop the cached MSI domain */
+	/* All per-device irq domains are gone; the parent can now be removed. */
 	if (!dev->lpi_enable) {
+		dev_set_msi_domain(&bridge->dev, NULL);
 		msm_msi_deinit(&dev->pdev->dev);
 		dev->msm_msi_domain = NULL;
 	}
 
-	pci_stop_root_bus(bridge->bus);
-	pci_remove_root_bus(bridge->bus);
+	spin_lock_irqsave(&dev->cfg_lock, dev->irqsave_flags);
+	dev->cfg_access = false;
+	spin_unlock_irqrestore(&dev->cfg_lock, dev->irqsave_flags);
 
 	/* Mask all the interrupts */
 	msm_pcie_write_reg(dev->parf, PCIE20_PARF_INT_ALL_MASK, 0);
