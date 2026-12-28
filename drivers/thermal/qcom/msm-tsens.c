@@ -15,14 +15,14 @@
 #include <linux/thermal.h>
 #include <linux/suspend.h>
 #include "tsens2xxx.h"
-#include "thermal_core.h"
+#include "../thermal_core.h"
 #include "thermal_zone_internal.h"
 
 LIST_HEAD(tsens_device_list);
 
 static int tsens_get_temp(struct thermal_zone_device *tz, int *temp)
 {
-	struct tsens_sensor *s = tz->devdata;
+	struct tsens_sensor *s = thermal_zone_device_priv(tz);
 	struct tsens_device *tmdev = s->tmdev;
 
 	return tmdev->ops->get_temp(s, temp);
@@ -30,14 +30,14 @@ static int tsens_get_temp(struct thermal_zone_device *tz, int *temp)
 
 static int tsens_get_zeroc_status(struct thermal_zone_device *tz, int *status)
 {
-	struct tsens_sensor *s = tz->devdata;
+	struct tsens_sensor *s = thermal_zone_device_priv(tz);
 
 	return tsens_2xxx_get_zeroc_status(s, status);
 }
 
 static int tsens_set_trip_temp(struct thermal_zone_device *tz, int low_temp, int high_temp)
 {
-	struct tsens_sensor *s = tz->devdata;
+	struct tsens_sensor *s = thermal_zone_device_priv(tz);
 	struct tsens_device *tmdev = s->tmdev;
 
 	if (tmdev->ops->set_trips)
@@ -48,7 +48,7 @@ static int tsens_set_trip_temp(struct thermal_zone_device *tz, int low_temp, int
 
 static int tsens_tz_change_mode(struct thermal_zone_device *tz, enum thermal_device_mode mode)
 {
-	struct tsens_sensor *s = tz->devdata;
+	struct tsens_sensor *s = thermal_zone_device_priv(tz);
 
 	return qti_tz_change_mode(s->tzd, mode);
 }
@@ -124,6 +124,10 @@ static struct thermal_zone_device_ops tsens_tm_thermal_zone_ops = {
 
 static struct thermal_zone_device_ops tsens_tm_min_thermal_zone_ops = {
 	.get_temp = tsens_get_zeroc_status,
+};
+
+static const struct thermal_zone_device_ops tsens_polled_zone_ops = {
+	.get_temp = tsens_get_temp,
 };
 
 static int get_device_tree_data(struct platform_device *pdev,
@@ -222,6 +226,9 @@ static int get_device_tree_data(struct platform_device *pdev,
 
 static int tsens_thermal_zone_register(struct tsens_device *tmdev)
 {
+	struct device *dev = &tmdev->pdev->dev;
+	bool polled_zones = of_property_read_bool(dev->of_node,
+						 "qcom,polled-sensor-zones");
 	int i = 0, sensor_missing = 0;
 
 	for (i = 0; i < TSENS_MAX_SENSORS; i++) {
@@ -237,6 +244,25 @@ static int tsens_thermal_zone_register(struct tsens_device *tmdev)
 				pr_debug("Error registering sensor:%d\n", i);
 				sensor_missing++;
 				continue;
+			}
+
+			/*
+			 * Secondary zones share temperature reads and leave IRQ trips
+			 * to the physical sensor's primary zone.
+			 */
+			if (polled_zones) {
+				int id;
+
+				for (id = i + TSENS_MAX_SENSORS;
+				     id < 3 * TSENS_MAX_SENSORS; id += TSENS_MAX_SENSORS) {
+					struct thermal_zone_device *tz;
+
+					tz = devm_thermal_of_zone_register(dev, id,
+						&tmdev->sensor[i], &tsens_polled_zone_ops);
+					if (IS_ERR(tz) && PTR_ERR(tz) != -ENODEV)
+						dev_warn(dev, "Polled sensor %d: %ld\n",
+							 id, PTR_ERR(tz));
+				}
 			}
 		} else {
 			pr_debug("Sensor not enabled:%d\n", i);
@@ -277,7 +303,8 @@ static void tsens_therm_fwk_notify(struct work_struct *work)
 	TSENS_DBG(tmdev, "Controller %pK\n", &tmdev->phys_addr_tm);
 	for (i = 0; i < TSENS_MAX_SENSORS; i++) {
 		tmdev->sensor[i].cached_temp = INT_MIN;
-		if (tmdev->ops->sensor_en(tmdev, i)) {
+		if (!IS_ERR_OR_NULL(tmdev->sensor[i].tzd) &&
+		    tmdev->ops->sensor_en(tmdev, i)) {
 			rc = tsens_get_temp(tmdev->sensor[i].tzd, &temp);
 			if (rc) {
 				pr_err("%s: Error:%d reading temp sensor:%d\n",
@@ -291,7 +318,7 @@ static void tsens_therm_fwk_notify(struct work_struct *work)
 
 		}
 	}
-	if (tmdev->zeroc_sensor_id != MIN_TEMP_DEF_OFFSET) {
+	if (!IS_ERR_OR_NULL(tmdev->zeroc.tzd)) {
 		rc = tsens_get_zeroc_status(tmdev->zeroc.tzd, &temp);
 		if (rc) {
 			pr_err("%s: Error:%d reading temp sensor:%d\n",

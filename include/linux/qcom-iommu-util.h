@@ -129,6 +129,16 @@ int qcom_iommu_set_secure_vmid(struct iommu_domain *domain, enum vmid vmid);
 
 int qcom_iommu_set_fault_model(struct iommu_domain *domain, int fault_model);
 
+/*
+ * Shima QSMMUv500 threaded context fault callback. Call in process context
+ * while the endpoint remains attached to its domain, without locks required
+ * by its fault handler. A NULL handler unregisters only the supplied owner;
+ * after success the consumer may release its callback and owner token.
+ * Does not change mappings, fault policy, or the hard-IRQ diagnostic callback.
+ */
+int qcom_iommu_set_fault_handler_sync(struct iommu_domain *domain,
+				      iommu_fault_handler_t handler, void *owner);
+
 int qcom_iommu_enable_s1_translation(struct iommu_domain *domain);
 
 int qcom_iommu_get_mappings_configuration(struct iommu_domain *domain);

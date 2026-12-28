@@ -12,7 +12,7 @@
 #include <linux/vmalloc.h>
 
 #include "tsens2xxx.h"
-#include "thermal_core.h"
+#include "../thermal_core.h"
 
 #define TSENS_UPPER_LOWER_INTERRUPT_CTRL(n)		(n)
 #define TSENS_INTERRUPT_EN		BIT(0)

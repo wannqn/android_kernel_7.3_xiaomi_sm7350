@@ -12,7 +12,7 @@
 #include <linux/vmalloc.h>
 #include "tsens2xxx.h"
 #include <linux/firmware/qcom/qcom_scm.h>
-#include "thermal_core.h"
+#include "../thermal_core.h"
 
 #define TSENS_TM_INT_EN(n)			((n) + 0x4)
 #define TSENS_TM_CRITICAL_INT_STATUS(n)		((n) + 0x14)
@@ -569,7 +569,7 @@ static irqreturn_t tsens_tm_critical_irq_thread(int irq, void *data)
 		int int_mask, int_mask_val;
 		u32 addr_offset;
 
-		if (IS_ERR(tm->sensor[i].tzd))
+		if (IS_ERR_OR_NULL(tm->sensor[i].tzd))
 			continue;
 
 		spin_lock_irqsave(&tm->tsens_crit_lock, flags);
@@ -626,7 +626,7 @@ static irqreturn_t tsens_tm_irq_thread(int irq, void *data)
 		bool upper_thr = false, lower_thr = false;
 		int int_mask, int_mask_val = 0, rc;
 
-		if (IS_ERR(tm->sensor[i].tzd))
+		if (IS_ERR_OR_NULL(tm->sensor[i].tzd))
 			continue;
 
 		rc = tsens2xxx_get_temp(&tm->sensor[i], &temp);
@@ -747,8 +747,8 @@ static irqreturn_t tsens_tm_zeroc_irq_thread(int irq, void *data)
 
 	TSENS_DBG(tm, "Tsens ZeroC status: %d set_t:%d reset_t:%d\n",
 		status, set_thr, reset_thr);
-	thermal_zone_device_update(tm->zeroc.tzd,
-				THERMAL_EVENT_UNSPECIFIED);
+	if (!IS_ERR_OR_NULL(tm->zeroc.tzd))
+		thermal_zone_device_update(tm->zeroc.tzd, THERMAL_EVENT_UNSPECIFIED);
 	return IRQ_HANDLED;
 }
 
@@ -806,7 +806,7 @@ static int tsens2xxx_tsens_suspend(struct tsens_device *tmdev)
 		disable_irq_nosync(irq);
 	}
 	/* Vote for zeroC Voltage restrictions before deep sleep entry */
-	if (tmdev->zeroc.tzd)
+	if (!IS_ERR_OR_NULL(tmdev->zeroc.tzd))
 		thermal_zone_device_update(tmdev->zeroc.tzd,
 					THERMAL_EVENT_UNSPECIFIED);
 	return 0;

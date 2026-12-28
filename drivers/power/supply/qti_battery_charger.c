@@ -1329,7 +1329,7 @@ static int battery_psy_set_fcc(struct battery_chg_dev *bcdev, int val);
 
 static void sw_chg_ctrl_kick(struct battery_chg_dev *bcdev)
 {
-	if (!bcdev->chg_ctrl_en)
+	if (!bcdev->config->renoir_thermal_levels && !bcdev->chg_ctrl_en)
 		mod_delayed_work(system_percpu_wq, &bcdev->sw_chg_ctrl_work,
 				 msecs_to_jiffies(SW_CHG_CTRL_DELAY_MS));
 }
@@ -1496,6 +1496,10 @@ static int __battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 {
 	int rc;
 
+	/* Renoir accepts only level indices at BATT_CHG_CTRL_LIM. */
+	if (bcdev->config->renoir_thermal_levels)
+		return -EOPNOTSUPP;
+
 	if (bcdev->restrict_chg_en) {
 		fcc_ua = min_t(u32, fcc_ua, bcdev->restrict_fcc_ua);
 		fcc_ua = min_t(u32, fcc_ua, bcdev->thermal_fcc_ua);
@@ -1603,7 +1607,7 @@ static int battery_psy_get_prop(struct power_supply *psy,
 	 * Xiaomi's firmware reports a fixed POWER_NOW (10 W); work it out
 	 * from the voltage and current instead, in uW like they are in uV/uA.
 	 */
-	if (prop == POWER_SUPPLY_PROP_POWER_NOW) {
+	if (!bcdev->config->renoir_thermal_levels && prop == POWER_SUPPLY_PROP_POWER_NOW) {
 		rc = read_property_id(bcdev, pst, BATT_VOLT_NOW);
 		if (!rc)
 			rc = read_property_id(bcdev, pst, BATT_CURR_NOW);
@@ -1625,6 +1629,14 @@ static int battery_psy_get_prop(struct power_supply *psy,
 	switch (prop) {
 	case POWER_SUPPLY_PROP_MODEL_NAME:
 		pval->strval = pst->model;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		pval->intval = bcdev->config->renoir_thermal_levels ?
+			bcdev->curr_thermal_level : pst->prop[prop_id];
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
+		pval->intval = bcdev->config->renoir_thermal_levels ?
+			bcdev->num_thermal_levels : pst->prop[prop_id];
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
 		pval->intval = DIV_ROUND_CLOSEST(pst->prop[prop_id], 100);
@@ -1673,6 +1685,10 @@ static int battery_psy_set_prop(struct power_supply *psy,
 	struct battery_chg_dev *bcdev = power_supply_get_drvdata(psy);
 
 	switch (prop) {
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		if (!bcdev->config->renoir_thermal_levels)
+			return -EINVAL;
+		return battery_psy_set_charge_current(bcdev, pval->intval);
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
 		return battery_psy_set_charge_start_threshold(bcdev,
 								pval->intval);
@@ -1701,6 +1717,14 @@ static int battery_psy_prop_is_writeable(struct power_supply *psy,
 	}
 
 	return 0;
+}
+
+static int renoir_battery_prop_is_writeable(struct power_supply *psy,
+					   enum power_supply_property prop)
+{
+	if (prop == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT)
+		return 1;
+	return battery_psy_prop_is_writeable(psy, prop);
 }
 
 static const enum power_supply_property battery_props[] = {
@@ -1745,6 +1769,47 @@ static const struct power_supply_desc batt_psy_desc = {
 	.get_property		= battery_psy_get_prop,
 	.set_property		= battery_psy_set_prop,
 	.property_is_writeable	= battery_psy_prop_is_writeable,
+};
+
+/* Properties provided by the Renoir charger firmware. */
+static const enum power_supply_property renoir_battery_props[] = {
+	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_PRESENT,
+	POWER_SUPPLY_PROP_CHARGE_TYPE,
+	POWER_SUPPLY_PROP_CAPACITY,
+	POWER_SUPPLY_PROP_VOLTAGE_OCV,
+	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+	POWER_SUPPLY_PROP_CURRENT_NOW,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+	POWER_SUPPLY_PROP_TEMP,
+	POWER_SUPPLY_PROP_TECHNOLOGY,
+	POWER_SUPPLY_PROP_CHARGE_COUNTER,
+	POWER_SUPPLY_PROP_CYCLE_COUNT,
+	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_MODEL_NAME,
+	POWER_SUPPLY_PROP_TIME_TO_FULL_AVG,
+	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
+	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
+	POWER_SUPPLY_PROP_POWER_NOW,
+	POWER_SUPPLY_PROP_POWER_AVG,
+};
+
+static const struct power_supply_desc renoir_batt_psy_desc = {
+	.name			= "battery",
+#if defined(CONFIG_BQ_FUEL_GAUGE)
+	.no_thermal		= true,
+#endif
+	.type			= POWER_SUPPLY_TYPE_BATTERY,
+	.properties		= renoir_battery_props,
+	.num_properties		= ARRAY_SIZE(renoir_battery_props),
+	.get_property		= battery_psy_get_prop,
+	.set_property		= battery_psy_set_prop,
+	.property_is_writeable	= renoir_battery_prop_is_writeable,
 };
 
 static const enum power_supply_property x1e80100_battery_props[] = {
@@ -1998,7 +2063,7 @@ static void battery_chg_subsys_up_work(struct work_struct *work)
 				bcdev->curr_thermal_level, rc);
 	}
 
-	if (bcdev->battery_auth) {
+	if (!bcdev->config->renoir_thermal_levels && bcdev->battery_auth) {
 		rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_AUTHENTIC, 1);
 		if (rc < 0)
@@ -2434,6 +2499,9 @@ static ssize_t restrict_cur_store(const struct class *c,
 	int rc;
 	u32 fcc_ua, prev_fcc_ua;
 
+	if (bcdev->config->renoir_thermal_levels)
+		return -EOPNOTSUPP;
+
 	if (kstrtou32(buf, 0, &fcc_ua) || fcc_ua > bcdev->thermal_fcc_ua)
 		return -EINVAL;
 
@@ -2459,6 +2527,9 @@ static ssize_t restrict_chg_store(const struct class *c,
 						battery_class);
 	int rc;
 	bool val;
+
+	if (bcdev->config->renoir_thermal_levels)
+		return -EOPNOTSUPP;
 
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
@@ -2825,6 +2896,12 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 		return rc;
 	}
 
+	if (bcdev->config->renoir_thermal_levels) {
+		bcdev->num_thermal_levels = MAX_THERMAL_LEVEL;
+		bcdev->thermal_fcc_ua = pst->prop[BATT_CHG_CTRL_LIM_MAX];
+		return 0;
+	}
+
 	rc = of_property_count_elems_of_size(node, "qcom,thermal-mitigation",
 						sizeof(u32));
 	if (rc <= 0) {
@@ -2990,6 +3067,9 @@ static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev)
 	void *cookie = NULL;
 	int i, count, rc;
 
+	if (bcdev->config->renoir_thermal_levels)
+		return 0;
+
 	count = of_count_phandle_with_args(np, "qcom,display-panels", NULL);
 	if (count <= 0)
 		return 0;
@@ -3037,7 +3117,7 @@ battery_chg_get_max_charge_cntl_limit(struct thermal_cooling_device *tcd,
 {
 	struct battery_chg_dev *bcdev = tcd->devdata;
 
-	*state = bcdev->num_thermal_levels;
+	*state = bcdev->num_thermal_levels - bcdev->config->renoir_thermal_levels;
 
 	return 0;
 }
@@ -3171,6 +3251,10 @@ static int battery_chg_probe(struct platform_device *pdev)
 
 	if (!bcdev->config)
 		return -ENODEV;
+
+	/* Wire property IDs differ: do not bind the other board's ABI. */
+	if (bcdev->config->renoir_thermal_levels != IS_ENABLED(CONFIG_ARCH_SHIMA))
+		return dev_err_probe(dev, -ENODEV, "charger firmware ABI/board mismatch\n");
 
 	bcdev->psy_list[PSY_TYPE_BATTERY].map = battery_prop_map;
 	bcdev->psy_list[PSY_TYPE_BATTERY].prop_count = BATT_PROP_MAX;
@@ -3464,6 +3548,12 @@ static struct battery_charger_config default_config = {
 	.batt_psy_desc = &batt_psy_desc,
 };
 
+static const struct battery_charger_config renoir_config = {
+	.opcode = BC_SHUTDOWN_NOTIFY,
+	.batt_psy_desc = &renoir_batt_psy_desc,
+	.renoir_thermal_levels = true,
+};
+
 static struct battery_charger_config canoe_config = {
 	.opcode = BC_SHUTDOWN_NOTIFY_V2,
 	.batt_psy_desc = &batt_psy_desc,
@@ -3475,6 +3565,7 @@ static struct battery_charger_config x1e80100_config = {
 };
 
 static const struct of_device_id battery_chg_match_table[] = {
+	{ .compatible = "xiaomi,renoir-battery-charger", .data = &renoir_config },
 	{ .compatible = "qcom,battery-charger", .data = (void *)&default_config},
 	{ .compatible = "qcom,pmw6100-battery-charger", .data = (void *)&default_config},
 	{ .compatible = "qcom,canoe-battery-charger", .data = (void *)&canoe_config},

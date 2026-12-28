@@ -554,6 +554,14 @@ config ARCH_X1P42100
           If you do not wish to build a kernel that runs on this
 	  chipset or if you are unsure, say 'N' here.
 
+config ARCH_SHIMA
+	bool "Qualcomm Shima (SM7350) platform"
+	depends on ARCH_QCOM
+	help
+	  Enable the SM7350 platform in Qualcomm vendor modules built with
+	  this kernel. Board-specific platform drivers continue to use their
+	  own Kconfig symbols and devicetree compatible strings.
+
 config ARCH_YUPIK
 	bool "Enable Support for Qualcomm Technologies, Inc. YUPIK"
 	depends on ARCH_QCOM

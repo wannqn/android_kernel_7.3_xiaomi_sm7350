@@ -58,6 +58,7 @@
 #endif /* CONFIG_QCOM_PCIE_PDC */
 
 #include "drivers/pci/pci.h"
+#include "../pcie/aer-info.h"
 
 #define PCIE_VENDOR_ID_QCOM (0x17cb)
 
@@ -813,8 +814,6 @@ struct msm_pcie_drv_info {
 
 #define AER_ERROR_SOURCES_MAX (128)
 
-#define AER_MAX_TYPEOF_COR_ERRS 16 /* as per PCI_ERR_COR_STATUS */
-#define AER_MAX_TYPEOF_UNCOR_ERRS 27 /* as per PCI_ERR_UNCOR_STATUS*/
 #define	PCI_EXP_AER_FLAGS (PCI_EXP_DEVCTL_CERE | PCI_EXP_DEVCTL_NFERE | \
 			   PCI_EXP_DEVCTL_FERE | PCI_EXP_DEVCTL_URRE)
 
@@ -849,41 +848,6 @@ struct aer_err_source {
 	unsigned int id;
 };
 
-/* AER stats for the device */
-struct aer_stats {
-
-	/*
-	 * Fields for all AER capable devices. They indicate the errors
-	 * "as seen by this device". Note that this may mean that if an
-	 * end point is causing problems, the AER counters may increment
-	 * at its link partner (e.g. root port) because the errors will be
-	 * "seen" by the link partner and not he problematic end point
-	 * itself (which may report all counters as 0 as it never saw any
-	 * problems).
-	 */
-	/* Counters for different type of correctable errors */
-	u64 dev_cor_errs[AER_MAX_TYPEOF_COR_ERRS];
-	/* Counters for different type of fatal uncorrectable errors */
-	u64 dev_fatal_errs[AER_MAX_TYPEOF_UNCOR_ERRS];
-	/* Counters for different type of nonfatal uncorrectable errors */
-	u64 dev_nonfatal_errs[AER_MAX_TYPEOF_UNCOR_ERRS];
-	/* Total number of ERR_COR sent by this device */
-	u64 dev_total_cor_errs;
-	/* Total number of ERR_FATAL sent by this device */
-	u64 dev_total_fatal_errs;
-	/* Total number of ERR_NONFATAL sent by this device */
-	u64 dev_total_nonfatal_errs;
-
-	/*
-	 * Fields for Root ports & root complex event collectors only, these
-	 * indicate the total number of ERR_COR, ERR_FATAL, and ERR_NONFATAL
-	 * messages received by the root port / event collector, INCLUDING the
-	 * ones that are generated internally (by the rootport itself)
-	 */
-	u64 rootport_total_cor_errs;
-	u64 rootport_total_fatal_errs;
-	u64 rootport_total_nonfatal_errs;
-};
 
 #define AER_LOG_TLP_MASKS (PCI_ERR_UNC_POISON_TLP| \
 				PCI_ERR_UNC_ECRC| \
@@ -1014,6 +978,10 @@ static const char * const aer_uncorrectable_error_string[] = {
 	NULL,				/* Bit Position 30	*/
 	NULL,				/* Bit Position 31	*/
 };
+
+/* Report every bit in the 32-bit status word, including reserved names. */
+static_assert(ARRAY_SIZE(aer_correctable_error_string) == 32);
+static_assert(ARRAY_SIZE(aer_uncorrectable_error_string) == 32);
 
 static const char * const aer_agent_string[] = {
 	"Receiver ID",
@@ -1344,7 +1312,7 @@ struct msm_pcie_dev_t {
 
 	bool aer_dump;
 	bool panic_on_aer;
-	struct aer_stats *aer_stats;
+	struct aer_info *aer_stats;
 	void (*rumi_init)(struct msm_pcie_dev_t *pcie_dev);
 
 	u32 phy_debug_reg_len;
@@ -7287,7 +7255,7 @@ static int msm_pcie_config_device_info(struct pci_dev *pcidev, void *pdev)
 
 	if (pcie_dev->aer_enable) {
 		if (pci_pcie_type(pcidev) == PCI_EXP_TYPE_ROOT_PORT)
-			pcie_dev->aer_stats = pcidev->aer_stats;
+			pcie_dev->aer_stats = pcidev->aer_info;
 
 		if (msm_pcie_enable_pcie_error_reporting(pcidev))
 			PCIE_ERR(pcie_dev,
@@ -7887,7 +7855,7 @@ static void msm_pci_dev_aer_stats_incr(struct pci_dev *pdev,
 	unsigned long status = info->status & ~info->mask;
 	int i, max = -1;
 	u64 *counter = NULL;
-	struct aer_stats *aer_stats = pdev->aer_stats;
+	struct aer_info *aer_stats = pdev->aer_info;
 
 	if (!aer_stats)
 		return;
@@ -7917,7 +7885,7 @@ static void msm_pci_dev_aer_stats_incr(struct pci_dev *pdev,
 static void msm_pci_rootport_aer_stats_incr(struct pci_dev *pdev,
 					    struct aer_err_source *e_src)
 {
-	struct aer_stats *aer_stats = pdev->aer_stats;
+	struct aer_info *aer_stats = pdev->aer_info;
 
 	if (!aer_stats)
 		return;
@@ -10509,6 +10477,7 @@ EXPORT_SYMBOL(msm_pcie_allow_l1);
 
 int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 {
+	bool wait_before_config;
 	struct pci_dev *root_pci_dev;
 	struct msm_pcie_dev_t *pcie_dev;
 	u32 cnt = 0;
@@ -10555,10 +10524,11 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 	if (pcie_dev->prevent_l1++)
 		goto out;
 
+	/* Leave both Link Control registers untouched until Shima RC0 wakes. */
+	wait_before_config = !pcie_dev->rc_idx && of_machine_is_compatible("qcom,shima");
 	msm_pcie_write_mask(pcie_dev->parf + PCIE20_PARF_PM_CTRL, 0, BIT(5));
-
-	/* Disable L1 on EP and RP for LTSSM stability during link state poll */
-	msm_pcie_config_l1_disable_all(pcie_dev, pcie_dev->dev->bus);
+	if (!wait_before_config)
+		msm_pcie_config_l1_disable_all(pcie_dev, pcie_dev->dev->bus);
 
 	/* confirm link is in L0/L0s */
 	while (!msm_pcie_check_ltssm_state(pcie_dev, MSM_PCIE_LTSSM_L0) &&
@@ -10592,6 +10562,9 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 		usleep_range(100, 105);
 	}
 
+	if (wait_before_config)
+		msm_pcie_config_l1_disable_all(pcie_dev, pcie_dev->dev->bus);
+
 	PCIE_DBG2(pcie_dev, "PCIe: RC%d: %02x:%02x.%01x: exit\n",
 		pcie_dev->rc_idx, pci_dev->bus->number,
 		PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn));
@@ -10601,6 +10574,11 @@ out:
 
 	return ret;
 err:
+	if (wait_before_config) {
+		pcie_dev->prevent_l1--;
+		msm_pcie_write_mask(pcie_dev->parf + PCIE20_PARF_PM_CTRL, BIT(5), 0);
+		goto out;
+	}
 	mutex_unlock(&pcie_dev->aspm_lock);
 	mutex_unlock(&pcie_dev->setup_lock);
 	msm_pcie_allow_l1(pci_dev);

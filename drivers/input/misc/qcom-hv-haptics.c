@@ -801,6 +801,14 @@ struct haptics_play_info {
 };
 
 struct haptics_hw_config {
+	u32			custom_effect_vmax_mv;
+	u32			f0_min_hz;
+	u32			f0_max_hz;
+	u32			f0_default_hz;
+	u16			f0_cal_count;
+	bool			xiaomi_legacy_playback;
+	bool			xiaomi_bob;
+
 	struct hv_clamp_cfg	clamp;
 	struct brake_cfg	brake;
 	struct brake_cfg	swr_brake;
@@ -1243,7 +1251,7 @@ static int haptics_get_status_data(struct haptics_chip *chip,
 		"RNAT_RCAL_INT",
 		"BRAKE_CAL_SCALAR",
 	};
-	const char *name;
+	const char *name = "UNKNOWN";
 
 	mutex_lock(&chip->status_lock);
 	mod_sel_val[0] = sel & 0xff;
@@ -1456,6 +1464,17 @@ static int haptics_get_closeloop_lra_period(
 		tmp = div_u64(tmp, last_good_tlra_cl_sts);
 		tmp = div_u64(tmp, 293);
 		config->rc_clk_cal_count = div_u64(tmp, config->t_lra_us);
+		if (in_boot && config->f0_default_hz) {
+			u32 hz = USEC_PER_SEC / config->cl_t_lra_us;
+
+			if (hz < config->f0_min_hz || hz > config->f0_max_hz) {
+				dev_warn(chip->dev, "boot LRA frequency %u Hz outside %u-%u Hz, using %u Hz\n",
+					 hz, config->f0_min_hz, config->f0_max_hz,
+					 config->f0_default_hz);
+				config->cl_t_lra_us = USEC_PER_SEC / config->f0_default_hz;
+				config->rc_clk_cal_count = config->f0_cal_count;
+			}
+		}
 	} else {
 		dev_err(chip->dev, "Can't get close-loop LRA period in rc_clk_cal mode %u\n",
 				rc_clk_cal);
@@ -2059,7 +2078,7 @@ static int haptics_open_loop_drive_config(struct haptics_chip *chip, bool en)
 		 * In the case of charger firmware enabling hBoost, force-VREG-ready will be
 		 * set/reset based on the VMAX_CLAMP notification.
 		 */
-		if (chip->clamped_vmax_mv == MAX_HV_VMAX_MV) {
+		if (!chip->config.xiaomi_bob && chip->clamped_vmax_mv == MAX_HV_VMAX_MV) {
 			rc = haptics_force_vreg_ready(chip, true);
 			if (rc < 0)
 				return rc;
@@ -2090,7 +2109,7 @@ static int haptics_open_loop_drive_config(struct haptics_chip *chip, bool en)
 
 			dev_dbg(chip->dev, "Toggle CAL_EN in open-loop-VREG playing\n");
 		}
-	} else if (!is_haptics_external_powered(chip) &&
+	} else if (!chip->config.xiaomi_bob && !is_haptics_external_powered(chip) &&
 			(chip->clamped_vmax_mv == MAX_HV_VMAX_MV)) {
 		/*
 		 * Reset force-VREG-ready only when hBoost is not
@@ -2247,7 +2266,7 @@ static int haptics_enable_play(struct haptics_chip *chip, bool en)
 	if (chip->hw_type == HAP525_HV && play->pattern_src == PATTERN_MEM)
 		val |= FIELD_PREP(PATX_MEM_SEL_MASK, play->effect->pat_sel);
 
-	if (play->brake && !play->brake->disabled)
+	if (play->brake && !play->brake->disabled && !chip->config.xiaomi_legacy_playback)
 		val |= BRAKE_EN_BIT;
 
 	if (en)
@@ -2876,8 +2895,9 @@ static int haptics_load_constant_effect(struct haptics_chip *chip, u8 amplitude)
 	if (rc < 0)
 		goto unlock;
 
-	/* Always enable LRA auto resonance for DIRECT_PLAY */
-	rc = haptics_enable_autores(chip, !chip->config.is_erm);
+	/* The Xiaomi direct-play waveform uses the programmed open-loop period. */
+	rc = haptics_enable_autores(chip, !chip->config.is_erm &&
+				    !chip->config.xiaomi_legacy_playback);
 	if (rc < 0)
 		goto unlock;
 
@@ -3025,7 +3045,7 @@ static int haptics_init_custom_effect(struct haptics_chip *chip)
 	chip->custom_effect->pattern = NULL;
 	chip->custom_effect->brake = NULL;
 	chip->custom_effect->id = UINT_MAX;
-	chip->custom_effect->vmax_mv = chip->config.vmax_mv;
+	chip->custom_effect->vmax_mv = chip->config.custom_effect_vmax_mv ?: chip->config.vmax_mv;
 	chip->custom_effect->t_lra_us = chip->config.t_lra_us;
 	chip->custom_effect->src = FIFO;
 	chip->custom_effect->auto_res_disable = true;
@@ -3141,7 +3161,11 @@ static int haptics_load_custom_effect(struct haptics_chip *chip,
 
 	play->effect = chip->custom_effect;
 	play->brake = NULL;
-	play->vmax_mv = (magnitude * chip->custom_effect->vmax_mv) / 0x7fff;
+	if (chip->config.xiaomi_legacy_playback)
+		play->vmax_mv = max_t(int, magnitude - 0x3fff, 0) *
+				chip->custom_effect->vmax_mv / 0x4000;
+	else
+		play->vmax_mv = (magnitude * chip->custom_effect->vmax_mv) / 0x7fff;
 	rc = haptics_set_vmax_mv(chip, play->vmax_mv);
 	if (rc < 0)
 		goto cleanup;
@@ -5313,12 +5337,52 @@ static int haptics_parse_visense_adc_dt(struct haptics_chip *chip)
 	return 0;
 }
 
+static int haptics_parse_xiaomi_dt(struct haptics_chip *chip)
+{
+	struct haptics_hw_config *config = &chip->config;
+	struct device_node *node = chip->dev->of_node;
+	u32 count;
+
+	config->xiaomi_legacy_playback =
+		of_property_read_bool(node, "xiaomi,legacy-haptics-playback");
+	config->xiaomi_bob = of_property_read_bool(node, "xiaomi,haptics-powered-by-bob");
+
+	if (of_property_present(node, "xiaomi,custom-effect-vmax-mv") &&
+	    (of_property_read_u32(node, "xiaomi,custom-effect-vmax-mv",
+				  &config->custom_effect_vmax_mv) ||
+	     !config->custom_effect_vmax_mv ||
+	     config->custom_effect_vmax_mv > MAX_HV_VMAX_MV))
+		return dev_err_probe(chip->dev, -EINVAL, "invalid custom-effect voltage\n");
+
+	if (!of_property_present(node, "qcom,lra-f0-min") &&
+	    !of_property_present(node, "qcom,lra-f0-max") &&
+	    !of_property_present(node, "qcom,lra-f0-default") &&
+	    !of_property_present(node, "qcom,lra-f0-cal-count"))
+		return 0;
+
+	if (of_property_read_u32(node, "qcom,lra-f0-min", &config->f0_min_hz) ||
+	    of_property_read_u32(node, "qcom,lra-f0-max", &config->f0_max_hz) ||
+	    of_property_read_u32(node, "qcom,lra-f0-default", &config->f0_default_hz) ||
+	    of_property_read_u32(node, "qcom,lra-f0-cal-count", &count) ||
+	    !config->f0_min_hz || config->f0_default_hz < config->f0_min_hz ||
+	    config->f0_default_hz > config->f0_max_hz ||
+	    config->f0_default_hz > USEC_PER_SEC || count > U16_MAX)
+		return dev_err_probe(chip->dev, -EINVAL, "invalid boot LRA calibration fallback\n");
+
+	config->f0_cal_count = count;
+	return 0;
+}
+
 static int haptics_parse_dt(struct haptics_chip *chip)
 {
 	struct haptics_hw_config *config = &chip->config;
 	struct device_node *node = chip->dev->of_node;
 	struct platform_device *pdev = to_platform_device(chip->dev);
 	int rc = 0;
+
+	rc = haptics_parse_xiaomi_dt(chip);
+	if (rc)
+		return rc;
 
 	rc = haptics_parse_hpwr_vreg_dt(chip);
 	if (rc < 0)

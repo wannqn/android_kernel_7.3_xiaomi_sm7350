@@ -96,6 +96,7 @@ obj-$(CONFIG_PINCTRL_SUN) += pinctrl-sun.o
 obj-$(CONFIG_PINCTRL_VIENNA) += pinctrl-vienna.o
 obj-$(CONFIG_PINCTRL_ALOR) += pinctrl-alor.o
 obj-$(CONFIG_PINCTRL_CHORA) += pinctrl-chora.o
+obj-$(CONFIG_PINCTRL_SHIMA) += pinctrl-shima.o
 obj-$(CONFIG_PINCTRL_YUPIK) += pinctrl-yupik.o
 obj-$(CONFIG_PINCTRL_LAHAINA) += pinctrl-lahaina.o
 obj-$(CONFIG_PINCTRL_KHAJE) += pinctrl-khaje.o

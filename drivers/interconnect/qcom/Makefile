@@ -119,6 +119,9 @@ obj-$(CONFIG_INTERCONNECT_QCOM_LAHAINA) += qnoc-lahaina.o
 qnoc-lahaina-objs += lahaina.o
 obj-$(CONFIG_INTERCONNECT_QCOM_RAVELIN) += qnoc-ravelin.o
 qnoc-ravelin-objs += ravelin.o
+obj-$(CONFIG_INTERCONNECT_QCOM_SHIMA) += qnoc-shima.o
+qnoc-shima-objs += shima.o
+
 obj-$(CONFIG_INTERCONNECT_QCOM_YUPIK) += qnoc-yupik.o
 qnoc-yupik-objs += yupik.o
 obj-$(CONFIG_INTERCONNECT_QCOM_QOS) += qnoc-qos.o

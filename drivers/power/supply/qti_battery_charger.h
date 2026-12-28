@@ -187,6 +187,28 @@ enum usb_property_id {
 	USB_PROP_MAX,
 };
 
+#ifdef CONFIG_ARCH_SHIMA
+enum wireless_property_id {
+	WLS_ONLINE,
+	WLS_VOLT_NOW,
+	WLS_VOLT_MAX,
+	WLS_CURR_NOW,
+	WLS_CURR_MAX,
+	WLS_TYPE,
+	WLS_BOOST_EN,
+	WLS_HBOOST_VMAX,
+	WLS_INPUT_CURR_LIMIT,
+	WLS_ADAP_TYPE,
+	WLS_CONN_TEMP,
+	WLS_FW_VER,
+	WLS_TX_ADAPTER,
+	WLS_REGISTER,
+	WLS_INPUT_CURR,
+	WLS_PROP_MAX,
+};
+
+#define WLS_FW_PROP_MAX WLS_PROP_MAX
+#else
 enum wireless_property_id {
 	WLS_ONLINE,
 	WLS_VOLT_NOW,
@@ -207,6 +229,8 @@ enum wireless_property_id {
 	WLS_PROP_MAX,
 };
 #define WLS_INPUT_CURR_LIMIT		WLS_INPUT_CURR
+
+#endif
 
 enum {
 	QTI_POWER_SUPPLY_USB_TYPE_HVDCP = 0x80,
@@ -558,6 +582,7 @@ struct psy_state {
 struct battery_charger_config {
 	u32			opcode;
 	const struct power_supply_desc	*batt_psy_desc;
+	bool renoir_thermal_levels;
 };
 
 struct battery_chg_dev {

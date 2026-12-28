@@ -3206,6 +3206,58 @@ static void arm_smmu_set_fault_handler_irq(struct iommu_domain *domain,
 	smmu_domain->handler_irq_token = token;
 }
 
+/*
+ * This provider calls report_iommu_fault() from the context IRQ thread.
+ * Do not publish/free a CNSS callback while that thread can still use the
+ * old function/token pair. Serialize registrations separately from SMMU
+ * init_mutex: the threaded fault callback may itself query the domain.
+ */
+static DEFINE_MUTEX(qsmmuv500_fault_client_lock);
+
+int qcom_iommu_set_fault_handler_sync(struct iommu_domain *domain,
+				      iommu_fault_handler_t handler, void *owner)
+{
+	struct arm_smmu_domain *sd;
+	struct arm_smmu_device *smmu;
+	unsigned int idx;
+	int irq, ret = 0;
+
+	if (!domain || !owner)
+		return -EINVAL;
+	if (domain->ops != &arm_smmu_ops.domain_ops)
+		return -EOPNOTSUPP;
+	sd = to_smmu_domain(domain);
+	smmu = sd->smmu;
+	if (!smmu || smmu->model != QCOM_SMMUV500 || !smmu->impl ||
+	    smmu->impl->context_fault || !of_machine_is_compatible("qcom,shima"))
+		return -EOPNOTSUPP;
+
+	idx = sd->cfg.irptndx;
+	if (idx == ARM_SMMU_INVALID_IRPTNDX || idx >= smmu->num_context_irqs)
+		return -ENXIO;
+	irq = smmu->irqs[idx];
+	if (irq <= 0)
+		return -ENXIO;
+
+	/* disable_irq() waits for both primary and threaded handlers. No SMMU
+	 * lock is held across this wait. Keep the masked section to pair update.
+	 */
+	disable_irq(irq);
+	mutex_lock(&qsmmuv500_fault_client_lock);
+	if (handler) {
+		if (domain->handler || domain->handler_token)
+			ret = -EBUSY;
+	} else if (!domain->handler || domain->handler_token != owner) {
+		ret = -ENOENT;
+	}
+	if (!ret)
+		iommu_set_fault_handler(domain, handler, handler ? owner : NULL);
+	mutex_unlock(&qsmmuv500_fault_client_lock);
+	enable_irq(irq);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_set_fault_handler_sync);
+
 static int arm_smmu_enable_s1_translation(struct iommu_domain *domain)
 {
 	struct arm_smmu_domain *smmu_domain = to_smmu_domain(domain);
