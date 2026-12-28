@@ -33,14 +33,13 @@
 		.offload_channel = offload,				\
 		.doorbell_mode_switch = modeswitch,			\
 		.wake_capable = false,					\
-		.auto_queue = false,					\
 		.local_elements = 0,					\
 		.type = ch_type,					\
 	}
 
 #define MHI_CHANNEL_CONFIG_DL(ch_num, ch_name, elems, ev_ring, ee,	\
 			      dbmode, lpm, poll, offload, modeswitch,	\
-			      wake, autoq, local_el, ch_type)		\
+			      wake, local_el, ch_type)		\
 	{								\
 		.dir = DMA_FROM_DEVICE,					\
 		.num = ch_num,						\
@@ -54,7 +53,6 @@
 		.offload_channel = offload,				\
 		.doorbell_mode_switch = modeswitch,			\
 		.wake_capable = wake,					\
-		.auto_queue = autoq,					\
 		.local_elements = local_el,				\
 		.type = ch_type,					\
 	}
@@ -80,99 +78,97 @@ static const struct mhi_channel_config modem_qcom_sdx65_mhi_channels[] = {
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(3, "SAHARA", 128, 1, MHI_EE_SBL,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_DL(25, "BL", 32, 1, MHI_EE_SBL,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	/* AMSS channels */
 	MHI_CHANNEL_CONFIG_UL(0, "LOOPBACK", 64, 2, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(1, "LOOPBACK", 64, 2, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(4, "DIAG", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(5, "DIAG", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(8, "QDSS", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(9, "QDSS", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(10, "EFS", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	/* wake-capable */
 	MHI_CHANNEL_CONFIG_DL(11, "EFS", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      true, false, 0, 0),
+			      true, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(14, "QMI0", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(15, "QMI0", 64, 2, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(16, "QMI1", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(17, "QMI1", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(18, "IP_CTRL", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
-	/* auto-queue */
 	MHI_CHANNEL_CONFIG_DL(19, "IP_CTRL", 64, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, true, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 32, 2, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
-	/* auto-queue */
 	MHI_CHANNEL_CONFIG_DL(21, "IPCR", 32, 2, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, true, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(26, "DCI", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(27, "DCI", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(32, "DUN", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(33, "DUN", 64, 3, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(80, "AUDIO_VOICE_0", 32, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(81, "AUDIO_VOICE_0", 32, 1, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(100, "IP_HW0", 512, 6, MHI_EE_AMSS,
 			      MHI_DB_BRST_ENABLE, false, 0, false, true, 0),
 	MHI_CHANNEL_CONFIG_DL(101, "IP_HW0", 512, 7, MHI_EE_AMSS,
 			      MHI_DB_BRST_ENABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_DL(102, "IP_HW_ADPL", 1, 8, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, true, 0, true, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_DL(103, "IP_HW_QDSS", 1, 9, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_DL(104, "IP_HW0_RSC", 512, 7, MHI_EE_AMSS,
 			      MHI_DB_BRST_ENABLE, false, 0, false, false,
-			      false, false, 3078,
+			      false, 3078,
 			      MHI_CH_TYPE_INBOUND_COALESCED),
 	MHI_CHANNEL_CONFIG_UL(105, "RMNET_DATA_LL", 512, 10, MHI_EE_AMSS,
 			      MHI_DB_BRST_ENABLE, false, 0, false, true, 0),
 	MHI_CHANNEL_CONFIG_DL(106, "RMNET_DATA_LL", 512, 10, MHI_EE_AMSS,
 			      MHI_DB_BRST_ENABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(107, "IP_HW_MHIP_1", 1, 11, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, true, true, 0),
 	MHI_CHANNEL_CONFIG_DL(108, "IP_HW_MHIP_1", 1, 12, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, true, 0, true, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 	MHI_CHANNEL_CONFIG_UL(109, "RMNET_CTL", 128, 13, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false, 0),
 	MHI_CHANNEL_CONFIG_DL(110, "RMNET_CTL", 128, 14, MHI_EE_AMSS,
 			      MHI_DB_BRST_DISABLE, false, 0, false, false,
-			      false, false, 0, 0),
+			      false, 0, 0),
 };
 
 static struct mhi_event_config modem_qcom_sdx65_mhi_events[] = {
