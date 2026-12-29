@@ -1142,6 +1142,15 @@ config REGULATOR_QCOM_PM8008
 	  Select this option to enable support for the voltage regulators in
 	  Qualcomm PM8008 PMICs.
 
+config REGULATOR_QCOM_PM8008_LEGACY
+	tristate "Qualcomm PM8008 legacy Renoir regulators"
+	depends on ARCH_SHIMA && MFD_I2C_PMIC && OF && REGMAP
+	help
+	  Bind the legacy PM8008 platform child nodes exposed by the Renoir
+	  firmware. This provider supplies the camera rails using the QTI
+	  I2C PMIC parent's regmap. It is distinct from the modern PM8008
+	  MFD regulator driver and builds as qcom_pm8008_legacy.ko.
+
 config REGULATOR_QCOM_REFGEN
 	tristate "Qualcomm REFGEN regulator driver"
 	depends on ARCH_QCOM || COMPILE_TEST

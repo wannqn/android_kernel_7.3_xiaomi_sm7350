@@ -3,16 +3,19 @@
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
  */
 
+#include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/of.h>
-#include <linux/pm_clock.h>
+#include <linux/of_address.h>
+#include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 
 #include <dt-bindings/clock/qcom,dispcc-shima.h>
+#include <dt-bindings/clock/qcom,gcc-shima.h>
 
 #include "clk-alpha-pll.h"
 #include "clk-branch.h"
@@ -1093,50 +1096,385 @@ static const struct of_device_id disp_cc_shima_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, disp_cc_shima_match_table);
 
-static int disp_cc_shima_probe(struct platform_device *pdev)
+/*
+ * The installed Shima DT exposes the MDSS core GDSC as a separate
+ * Qualcomm regulator, not as a genpd of DISPCC. Its boot-time proxy vote
+ * can have been released before this provider registers. Obtain a real
+ * temporary reference to that same regulator for CCF registration.
+ * Validate the legacy graph instead of inventing a supply or mapping
+ * its registers from this driver.
+ */
+static struct regulator *disp_cc_shima_get_mdss(struct platform_device *pdev)
 {
-	struct regmap *regmap;
+	struct device *dev = &pdev->dev;
+	struct device_node *np, *gdsc, *proxy, *cx, *parent;
+	struct of_phandle_args cc_ahb, gdsc_ahb;
+	struct resource *cc_res, gdsc_res;
+	struct regulator *reg = ERR_PTR(-EINVAL);
+	const char *name;
+	int idx, ret;
+
+	cc_res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!cc_res || !of_machine_is_compatible("qcom,shima") ||
+	    cc_res->start != 0xaf00000 || resource_size(cc_res) < 0x3004)
+		return ERR_PTR(-ENODEV);
+
+	np = of_get_parent(dev->of_node);
+	if (!np)
+		return ERR_PTR(-ENODEV);
+	/* OF child-name matching strips unit-addresses. Select the
+	 * sibling by translated resource instead, then validate its binding.
+	 */
+	for_each_available_child_of_node(np, gdsc) {
+		if (!of_device_is_compatible(gdsc, "qcom,gdsc") ||
+		    of_address_to_resource(gdsc, 0, &gdsc_res))
+			continue;
+		if (gdsc_res.start == cc_res->start + 0x3000)
+			break;
+	}
+	of_node_put(np);
+	if (!gdsc)
+		return ERR_PTR(-ENODEV);
+
+	if (!of_device_is_available(gdsc) ||
+	    !of_device_is_compatible(gdsc, "qcom,gdsc") ||
+	    of_address_to_resource(gdsc, 0, &gdsc_res) ||
+	    gdsc_res.start != cc_res->start + 0x3000 ||
+	    resource_size(&gdsc_res) != sizeof(u32) ||
+	    of_property_read_string(gdsc, "regulator-name", &name) ||
+	    strcmp(name, "disp_cc_mdss_core_gdsc"))
+		goto put_gdsc;
+
+	proxy = of_parse_phandle(gdsc, "proxy-supply", 0);
+	cx = of_parse_phandle(dev->of_node, "vdd_cx-supply", 0);
+	parent = of_parse_phandle(gdsc, "parent-supply", 0);
+	if (proxy != gdsc || !cx || parent != cx) {
+		of_node_put(proxy);
+		of_node_put(cx);
+		of_node_put(parent);
+		goto put_gdsc;
+	}
+	of_node_put(proxy);
+	of_node_put(cx);
+	of_node_put(parent);
+
+	idx = of_property_match_string(dev->of_node, "clock-names", "cfg_ahb");
+	if (idx < 0 || of_parse_phandle_with_args(dev->of_node, "clocks",
+						  "#clock-cells", idx, &cc_ahb))
+		goto put_gdsc;
+
+	idx = of_property_match_string(gdsc, "clock-names", "ahb_clk");
+	ret = idx < 0 ? idx :
+		of_parse_phandle_with_args(gdsc, "clocks", "#clock-cells", idx,
+					   &gdsc_ahb);
+	if (ret) {
+		of_node_put(cc_ahb.np);
+		goto put_gdsc;
+	}
+
+	ret = cc_ahb.np == gdsc_ahb.np && cc_ahb.args_count == 1 &&
+		gdsc_ahb.args_count == 1 &&
+		of_device_is_compatible(cc_ahb.np, "qcom,shima-gcc") &&
+		cc_ahb.args[0] == GCC_DISP_AHB_CLK &&
+		cc_ahb.args[0] == gdsc_ahb.args[0];
+	of_node_put(cc_ahb.np);
+	of_node_put(gdsc_ahb.np);
+	if (!ret)
+		goto put_gdsc;
+
+	/*
+	 * proxy-supply is the validated self-reference to the existing
+	 * regulator. This is an independent consumer vote, not a change to
+	 * the regulator driver's proxy, HW-trigger mode or PHY/RSC votes.
+	 * OPTIONAL_GET here is intentional: no dummy regulator on absence.
+	 */
+	reg = devm_of_regulator_get_optional(dev, gdsc, "proxy");
+put_gdsc:
+	of_node_put(gdsc);
+	return reg;
+}
+
+struct disp_cc_shima_pm {
+	struct device *dev;
+	struct clk *cfg_ahb;
+	struct regulator *cx;
+	struct regulator *mdss;
+	bool cx_vote;
+	bool cx_on;
+	bool ahb_on;
+	bool mdss_on;
+};
+
+static int disp_cc_shima_set_cx(struct disp_cc_shima_pm *pm, int level)
+{
 	int ret;
 
-	regmap = qcom_cc_map(pdev, &disp_cc_shima_desc);
-	if (IS_ERR(regmap))
-		return PTR_ERR(regmap);
+	ret = regulator_set_voltage(pm->cx, vdd_corner[level], INT_MAX);
+	if (!ret)
+		pm->cx_vote = level != VDD_NONE;
+	return ret;
+}
 
-	pm_runtime_enable(&pdev->dev);
-	ret = pm_clk_create(&pdev->dev);
-	if (ret)
-		goto disable_pm_runtime;
+static int disp_cc_shima_runtime_resume(struct device *dev)
+{
+	struct disp_cc_shima_pm *pm = dev_get_drvdata(dev);
+	int ret, err;
 
-	ret = pm_clk_add(&pdev->dev, "cfg_ahb");
-	if (ret < 0) {
-		dev_err(&pdev->dev, "Unable to get ahb clock handle\n");
-		goto destroy_pm_clk;
+	if (!pm->cx_vote) {
+		ret = disp_cc_shima_set_cx(pm, VDD_RET);
+		if (ret)
+			return dev_err_probe(dev, ret, "DISPCC CX corner vote failed\n");
 	}
 
-	clk_lucid_5lpe_pll_configure(&disp_cc_pll0, regmap,
-			&disp_cc_pll0_config);
-
-	ret = qcom_cc_really_probe(&pdev->dev, &disp_cc_shima_desc, regmap);
-	if (ret) {
-		dev_err(&pdev->dev, "Failed to register DISP CC clocks\n");
-		goto destroy_pm_clk;
+	if (!pm->cx_on) {
+		ret = regulator_enable(pm->cx);
+		if (ret)
+			goto unvote_cx;
+		pm->cx_on = true;
 	}
 
-	dev_info(&pdev->dev, "Registered DISP CC clocks\n");
+	if (!pm->ahb_on) {
+		ret = clk_prepare_enable(pm->cfg_ahb);
+		if (ret)
+			goto disable_cx;
+		pm->ahb_on = true;
+	}
 
 	return 0;
 
-destroy_pm_clk:
-	pm_clk_destroy(&pdev->dev);
+disable_cx:
+	dev_err(dev, "DISPCC cfg_ahb enable failed: %d\n", ret);
+	err = regulator_disable(pm->cx);
+	if (err) {
+		dev_err(dev, "DISPCC CX unwind failed: %d\n", err);
+		return ret;
+	}
+	pm->cx_on = false;
+unvote_cx:
+	err = disp_cc_shima_set_cx(pm, VDD_NONE);
+	if (err)
+		dev_err(dev, "DISPCC CX unvote failed: %d\n", err);
+	return ret;
+}
 
-disable_pm_runtime:
-	pm_runtime_disable(&pdev->dev);
+static int disp_cc_shima_runtime_suspend(struct device *dev)
+{
+	struct disp_cc_shima_pm *pm = dev_get_drvdata(dev);
+	int ret, restore;
 
+	/* Never drop bus power while a failed probe still owns MDSS. */
+	if (pm->mdss_on)
+		return -EBUSY;
+
+	if (pm->ahb_on) {
+		clk_disable_unprepare(pm->cfg_ahb);
+		pm->ahb_on = false;
+	}
+
+	if (pm->cx_on) {
+		ret = regulator_disable(pm->cx);
+		if (ret)
+			goto restore_ahb;
+		pm->cx_on = false;
+	}
+
+	if (pm->cx_vote) {
+		ret = disp_cc_shima_set_cx(pm, VDD_NONE);
+		if (ret)
+			goto restore_cx;
+	}
+
+	return 0;
+
+restore_cx:
+	restore = regulator_enable(pm->cx);
+	if (restore) {
+		dev_err(dev, "DISPCC CX restore failed: %d\n", restore);
+		return ret;
+	}
+	pm->cx_on = true;
+restore_ahb:
+	restore = clk_prepare_enable(pm->cfg_ahb);
+	if (restore)
+		dev_err(dev, "DISPCC cfg_ahb restore failed: %d\n", restore);
+	else
+		pm->ahb_on = true;
+	return ret;
+}
+
+/* Registered before PM enable and the managed clock resources. */
+static void disp_cc_shima_release(void *data)
+{
+	struct disp_cc_shima_pm *pm = data;
+	int ret;
+
+	if (pm->mdss_on) {
+		ret = regulator_disable(pm->mdss);
+		if (ret) {
+			dev_err(pm->dev, "DISPCC MDSS unwind failed: %d\n", ret);
+			return;
+		}
+		pm->mdss_on = false;
+	}
+
+	ret = disp_cc_shima_runtime_suspend(pm->dev);
+	if (ret)
+		dev_err(pm->dev, "DISPCC PM cleanup failed: %d\n", ret);
+}
+
+/* Read only the five known clock status registers, with the real domain
+ * and register bus voted on. Do not write or fake a halt indication.
+ */
+static void disp_cc_shima_report_branches(struct device *dev,
+					 struct regmap *regmap)
+{
+	static const unsigned int ids[] = {
+		DISP_CC_MDSS_AHB_CLK, DISP_CC_MDSS_ESC0_CLK,
+		DISP_CC_MDSS_MDP_CLK, DISP_CC_MDSS_ROT_CLK,
+		DISP_CC_MDSS_VSYNC_CLK,
+	};
+	unsigned int i, val;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(ids); i++) {
+		struct clk_regmap *rclk = disp_cc_shima_clocks[ids[i]];
+
+		if (!rclk)
+			continue;
+		ret = regmap_read(regmap, rclk->enable_reg, &val);
+		if (ret)
+			dev_warn(dev, "DISPCC branch id=%u read failed: %d\n",
+				 ids[i], ret);
+		else
+			dev_info(dev, "DISPCC branch id=%u CBCR=%#x requested=%u off=%u\n",
+				 ids[i], val, !!(val & BIT(0)), !!(val & BIT(31)));
+	}
+}
+
+static int disp_cc_shima_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct disp_cc_shima_pm *pm;
+	struct regmap *regmap;
+	int ret, err, mdss_before;
+
+	pm = devm_kzalloc(dev, sizeof(*pm), GFP_KERNEL);
+	if (!pm)
+		return -ENOMEM;
+	pm->dev = dev;
+
+	/* The actual DT names cfg_ahb, not iface. Propagate both lookup and
+	 * enable errors directly; pm_clk_add/resume can hide these failures.
+	 */
+	pm->cfg_ahb = devm_clk_get(dev, "cfg_ahb");
+	if (IS_ERR(pm->cfg_ahb))
+		return dev_err_probe(dev, PTR_ERR(pm->cfg_ahb), "DISPCC cfg_ahb lookup failed\n");
+
+	pm->cx = devm_regulator_get_optional(dev, "vdd_cx");
+	if (IS_ERR(pm->cx))
+		return dev_err_probe(dev, PTR_ERR(pm->cx), "DISPCC CX supply lookup failed\n");
+
+	pm->mdss = disp_cc_shima_get_mdss(pdev);
+	if (IS_ERR(pm->mdss))
+		return dev_err_probe(dev, PTR_ERR(pm->mdss), "DISPCC MDSS GDSC graph/supply lookup failed\n");
+
+	platform_set_drvdata(pdev, pm);
+	ret = devm_add_action_or_reset(dev, disp_cc_shima_release, pm);
+	if (ret)
+		return ret;
+
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "DISPCC runtime resume failed\n");
+
+	/* Some buses leave the device runtime-active before bind. The
+	 * obtained usage reference serializes against suspend; explicitly
+	 * obtain the real votes if no resume callback was needed by PM.
+	 */
+	if (!pm->cx_vote || !pm->cx_on || !pm->ahb_on) {
+		ret = disp_cc_shima_runtime_resume(dev);
+		if (ret)
+			goto put_rpm;
+	}
+	if (!pm->cx_vote || !pm->cx_on || !pm->ahb_on) {
+		ret = -EIO;
+		dev_err(dev, "DISPCC missing verified runtime votes\n");
+		goto put_rpm;
+	}
+
+	/* The existing 1380 MHz PLL configuration is within VDD_LOW_L1.
+	 * Hold that exact characterized corner before touching the PLL.
+	 * Subsequent per-clock votes remain the common Qualcomm CCF votes.
+	 */
+	ret = disp_cc_shima_set_cx(pm, VDD_LOW_L1);
+	if (ret) {
+		dev_err(dev, "DISPCC PLL CX corner vote failed: %d\n", ret);
+		goto put_rpm;
+	}
+
+	mdss_before = regulator_is_enabled(pm->mdss);
+	ret = regulator_enable(pm->mdss);
+	if (ret) {
+		dev_err(dev, "DISPCC MDSS GDSC enable failed: %d (prior logical state %d)\n",
+			ret, mdss_before);
+		goto lower_corner;
+	}
+	pm->mdss_on = true;
+	dev_info(dev, "DISPCC pre-probe resources: cfg_ahb enabled rate=%lu CX corner=%d MDSS logical before=%d after=%d\n",
+		 clk_get_rate(pm->cfg_ahb), vdd_corner[VDD_LOW_L1],
+		 mdss_before, regulator_is_enabled(pm->mdss));
+
+	regmap = qcom_cc_map(pdev, &disp_cc_shima_desc);
+	if (IS_ERR(regmap)) {
+		ret = PTR_ERR(regmap);
+		goto release_mdss;
+	}
+
+	clk_lucid_5lpe_pll_configure(&disp_cc_pll0, regmap,
+				    &disp_cc_pll0_config);
+
+	ret = qcom_cc_really_probe(dev, &disp_cc_shima_desc, regmap);
+	if (ret)
+		dev_err_probe(dev, ret, "Failed to register DISP CC clocks\n");
+	else
+		disp_cc_shima_report_branches(dev, regmap);
+
+release_mdss:
+	err = regulator_disable(pm->mdss);
+	if (err) {
+		dev_err(dev, "DISPCC temporary MDSS GDSC release failed: %d\n", err);
+		if (!ret)
+			ret = err;
+	} else {
+		pm->mdss_on = false;
+	}
+lower_corner:
+	if (!pm->mdss_on) {
+		err = disp_cc_shima_set_cx(pm, VDD_RET);
+		if (err) {
+			dev_err(dev, "DISPCC PLL CX corner release failed: %d\n", err);
+			if (!ret)
+				ret = err;
+		}
+	}
+put_rpm:
+	err = pm_runtime_put_sync(dev);
+	if (err < 0) {
+		dev_err(dev, "DISPCC runtime put failed: %d\n", err);
+		if (!ret)
+			ret = err;
+	}
+	if (!ret)
+		dev_info(dev, "Registered DISP CC clocks with verified cfg_ahb/CX/MDSS probe votes\n");
 	return ret;
 }
 
 static const struct dev_pm_ops disp_cc_shima_pm_ops = {
-	SET_RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
+	SET_RUNTIME_PM_OPS(disp_cc_shima_runtime_suspend,
+			   disp_cc_shima_runtime_resume, NULL)
 };
 
 static void disp_cc_shima_sync_state(struct device *dev)

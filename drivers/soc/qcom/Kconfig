@@ -1178,8 +1178,16 @@ config CMA_BEST_FIT
 	  optimized manner to reduce the fragmentation in the CMA area
 	  and can help to reduce the total CMA area reserved size.
 
+config QCOM_MMHARDWARE_OTHERS
+	tristate "Renoir Xiaomi hardware detection status"
+	depends on ARCH_SHIMA && SYSFS
+	help
+	  Export the hardware detection status used by Renoir's USB-C
+	  accessory and audio switch. This provider is a separate module.
+
 config QCOM_FSA4480_I2C
 	tristate "Fairchild FSA4480 chip with I2C"
+	depends on QCOM_MMHARDWARE_OTHERS
 	select REGMAP_I2C
 	depends on TYPEC
 	depends on I2C

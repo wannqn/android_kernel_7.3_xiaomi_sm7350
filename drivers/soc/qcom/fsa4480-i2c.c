@@ -15,6 +15,7 @@
 #include <linux/soc/qcom/fsa4480-i2c.h>
 #include <linux/iio/consumer.h>
 #include <linux/qti-regmap-debugfs.h>
+#include "mmhardware_others.h"
 
 #define FSA4480_I2C_NAME	"fsa4480-driver"
 
@@ -42,6 +43,7 @@ struct fsa4480_priv {
 	struct notifier_block nb;
 	struct iio_channel *iio_ch;
 	u32 use_powersupply;
+	bool mmhardware_registered;
 
 	atomic_t usbc_mode;
 	struct work_struct usbc_analog_work;
@@ -383,13 +385,18 @@ static void fsa4480_usbc_analog_work_fn(struct work_struct *work)
 	pm_relax(fsa_priv->dev);
 }
 
-static void fsa4480_update_reg_defaults(struct regmap *regmap)
+static int fsa4480_update_reg_defaults(struct regmap *regmap)
 {
 	u8 i;
+	int ret;
 
-	for (i = 0; i < ARRAY_SIZE(fsa_reg_i2c_defaults); i++)
-		regmap_write(regmap, fsa_reg_i2c_defaults[i].reg,
+	for (i = 0; i < ARRAY_SIZE(fsa_reg_i2c_defaults); i++) {
+		ret = regmap_write(regmap, fsa_reg_i2c_defaults[i].reg,
 				   fsa_reg_i2c_defaults[i].val);
+		if (ret)
+			return ret;
+	}
+	return 0;
 }
 
 static int fsa4480_probe(struct i2c_client *i2c)
@@ -419,7 +426,10 @@ static int fsa4480_probe(struct i2c_client *i2c)
 		goto err_data;
 	}
 
-	fsa4480_update_reg_defaults(fsa_priv->regmap);
+	rc = fsa4480_update_reg_defaults(fsa_priv->regmap);
+	if (rc)
+		return dev_err_probe(fsa_priv->dev, rc,
+			"FSA4480 register initialization failed\n");
 	devm_regmap_qti_debugfs_register(fsa_priv->dev, fsa_priv->regmap);
 
 	// On legacy targets that use PMIC charger path,check use_powersupply prop
@@ -475,6 +485,15 @@ static int fsa4480_probe(struct i2c_client *i2c)
 
 	BLOCKING_INIT_NOTIFIER_HEAD(&fsa_priv->fsa4480_notifier);
 
+	/* Report detection only after the real I2C initialization and native
+	 * mux/power-supply setup completed. This does not control USB/audio.
+	 */
+	rc = register_otherkobj_under_mmsysfs(MM_HW_AS, "audioswitch");
+	if (!rc)
+		fsa_priv->mmhardware_registered = true;
+	else
+		dev_warn(fsa_priv->dev, "hardware detection status: %d\n", rc);
+
 	return 0;
 
 err_supply:
@@ -501,6 +520,8 @@ static void fsa4480_remove(struct i2c_client *i2c)
 	cancel_work_sync(&fsa_priv->usbc_analog_work);
 	pm_relax(fsa_priv->dev);
 	mutex_destroy(&fsa_priv->notification_lock);
+	if (fsa_priv->mmhardware_registered)
+		unregister_otherkobj_under_mmsysfs(MM_HW_AS);
 	dev_set_drvdata(&i2c->dev, NULL);
 }
 

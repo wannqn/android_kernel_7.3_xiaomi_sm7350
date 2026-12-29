@@ -51,7 +51,10 @@ def main():
             require(data.count(b".remove_new = qcom_icc_rpmh_remove")==1, "donor ICC callback")
             data=data.replace(b".remove_new = qcom_icc_rpmh_remove",b".remove = qcom_icc_rpmh_remove")
         target=(HERE/p).read_bytes()
-        require(data==target, "donor platform data "+p)
+        if p=="drivers/clk/qcom/dispcc-shima.c":
+            require(digest(target)=="46a4e88db9824751e1bdc7953d414f511f56a349dfa2192dc25407df0fb4c0b9", "accepted V10 DISPCC source")
+        else:
+            require(data==target, "donor platform data "+p)
         source[p]=digest(target)
     fn_files={"drivers/iommu/arm/arm-smmu/arm-smmu.c":
               "arm_smmu_handoff_cbs arm_smmu_enable_s1_translation arm_smmu_device_reset arm_smmu_write_context_bank arm_smmu_test_smr_masks",
@@ -73,6 +76,7 @@ def main():
         "SM_DISPCC_7350":"m","SM_CAMCC_7350":"m","SM_GPUCC_7350":"m","SM_VIDEOCC_7350":"m",
         "INTERCONNECT_QCOM_SHIMA":"m","PINCTRL_SHIMA":"m","PHY_QCOM_UFS_V4_LAHAINA":"m","QCOM_Q6V5_PAS":"m",
         "PCI_MSM":"m","MHI_BUS":"m","SCHED_WALT":"n","SCHED_BORE":"n",
+        "QCOM_MMHARDWARE_OTHERS":"m","QCOM_FSA4480_I2C":"m","REGULATOR_QCOM_PM8008_LEGACY":"m",
     }
     cfg=args.config.read_text();config={}
     for removed in ("REDWOOD_SPLASHCON", "REDWOOD_NETMGRD_QGKI"):

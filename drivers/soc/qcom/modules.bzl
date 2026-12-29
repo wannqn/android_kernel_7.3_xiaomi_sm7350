@@ -1613,15 +1613,28 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/mmhardware_others",
+        out = "mmhardware_others.ko",
+        config = "CONFIG_QCOM_MMHARDWARE_OTHERS",
+        srcs = [
+            "drivers/soc/qcom/mmhardware_others.c",
+            "drivers/soc/qcom/mmhardware_others.h",
+        ],
+        deps = [],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/fsa4480_i2c",
         out = "fsa4480_i2c.ko",
         config = "CONFIG_QCOM_FSA4480_I2C",
         srcs = [
             # do not sort
             "drivers/soc/qcom/fsa4480-i2c.c",
+            "drivers/soc/qcom/mmhardware_others.h",
         ],
         deps = [
             # do not sort
+            "drivers/soc/qcom/mmhardware_others",
             "drivers/usb/typec/ucsi/ucsi_qti_glink",
             "drivers/base/regmap/qti-regmap-debugfs",
             "drivers/soc/qcom/qti_pmic_glink",

@@ -22,6 +22,9 @@ ACK Android release/KMI format and generates only:
 The device fragment incorporates all decisions from the accepted V10 profile:
 Shima/Lahaina, the 4 KiB page size, Rust Binder, module versions, BTF, native
 scheduler.
+The previously tested DISPCC, FSA4480, Xiaomi hardware-status and legacy PM8008
+providers live in the native kernel tree. The two new module config symbols
+preserve existing V10 providers; see [special provider provenance](renoir/V10-specials.md).
 There are no other phone fragments or board-specific installer steps.
 
 ## Build the core

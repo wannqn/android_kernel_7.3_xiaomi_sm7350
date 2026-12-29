@@ -24,7 +24,9 @@ configure() {
     kmake -s rustavailable
     kmake -s gki_defconfig vendor/renoir.config
     for expected in CONFIG_ARCH_SHIMA=y CONFIG_ARM64_4K_PAGES=y \
-        CONFIG_MODVERSIONS=y CONFIG_DEBUG_INFO_BTF=y CONFIG_RUST=y; do
+        CONFIG_MODVERSIONS=y CONFIG_DEBUG_INFO_BTF=y CONFIG_RUST=y \
+        CONFIG_QCOM_MMHARDWARE_OTHERS=m CONFIG_QCOM_FSA4480_I2C=m \
+        CONFIG_REGULATOR_QCOM_PM8008_LEGACY=m CONFIG_SM_DISPCC_7350=m; do
         grep -Fxq "$expected" "$OUT/.config" || { echo "Missing $expected" >&2; exit 1; }
     done
     for disabled in SCHED_WALT SCHED_BORE ARCH_YUPIK; do
