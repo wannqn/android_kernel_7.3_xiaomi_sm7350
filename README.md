@@ -27,9 +27,8 @@ archived temporary Android RAM staging images as production partition images.
 
 The port takes platform knowledge from the working
 [ianchb Renoir 6.12 trees](https://github.com/ianchb/android_kernel_xiaomi_sm7350)
-and starts from the Qualcomm-aware
-[7.3 Redmi kernel reference](https://github.com/xiaomi-sm7325-devs/redwood-7.3-kernel)
-maintained by Suvojeet Sengupta. The original commit history, upstream
+and builds on the Qualcomm-aware Linux 7.3 work maintained by
+Suvojeet Sengupta. The original commit history, upstream
 copyright notices and licenses are retained. Other credits include Google
 (ACK), Qualcomm/CodeLinaro and the Linux kernel community.
 
