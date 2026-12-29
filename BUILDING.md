@@ -20,12 +20,11 @@ the ACK Android release/KMI format and generates only:
 
     gki_defconfig vendor/renoir.config
 
-The device fragment incorporates all decisions from the accepted V10 profile:
+The device fragment configures:
 Shima/Lahaina, the 4 KiB page size, Rust Binder, module versions, BTF, native
 scheduler.
-The previously tested DISPCC, FSA4480, Xiaomi hardware-status and legacy PM8008
-providers live in the native kernel tree. The two new module config symbols
-preserve existing V10 providers; see [special provider provenance](renoir/V10-specials.md).
+The DISPCC, FSA4480, Xiaomi hardware-status and legacy PM8008 providers
+are native Kbuild targets.
 There are no other phone fragments or board-specific installer steps.
 
 ## Build the core
@@ -42,5 +41,4 @@ The generated kernel and source configuration are not a recovery installer.
 Native Android init and logical DLKM partition packaging must be prepared and
 verified separately together with the matching Renoir vendor modules and DT
 artifacts. This repository does not modify partitions, AVB, userdata or the
-connected phone. Preserve original working images until a device test has
-confirmed the complete production package.
+connected phone. 

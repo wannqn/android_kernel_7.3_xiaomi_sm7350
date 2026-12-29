@@ -1,36 +1,19 @@
 # Linux 7.3 for Xiaomi Renoir (SM7350)
 
-Android Common Kernel android18-7.3, Linux 7.3.11, adapted for Xiaomi
+Android Common Kernel android18-7.3, Linux 7.3.11 for Xiaomi
 Mi 11 Lite 5G (Renoir, Snapdragon 780G / SM7350 / Shima).
-
-This release-source branch targets Renoir only. The generic ACK tree and
-shared Qualcomm drivers remain; unrelated upstream hardware codenames are
-not board support for this phone.
 
 ## Build
 
-The configuration consists of ACK gki_defconfig and exactly one phone
-fragment, arch/arm64/configs/vendor/renoir.config. The accepted V10 profile
-uses native scheduling (WALT and BORE disabled), the ACK 4 KiB suffix,
-Rust Binder and BTF.
+Use the pinned Android Clang and Rust toolchain in [BUILDING.md](BUILDING.md).
+The kernel uses ACK `gki_defconfig` and the device-specific
+`arch/arm64/configs/vendor/renoir.config` fragment.
 
-Use the pinned Android Clang/Rust toolchain in [BUILDING.md](BUILDING.md).
-Run ./build.sh configure to generate the config, and ./build.sh kernel to build
-the core Image and in-tree modules in a separate output directory.
+    OUT=/absolute/separate/output ./build.sh configure
+    OUT=/absolute/separate/output ./build.sh kernel
 
-Vendor modules and device trees are maintained separately and must match the
-selected clean kernel commit and build ABI. A production installation package
-is a separate project; do not flash the core-only build outputs or reuse the
-archived temporary Android RAM staging images as production partition images.
-
-## Provenance
-
-The port takes platform knowledge from the working
-[ianchb Renoir 6.12 trees](https://github.com/ianchb/android_kernel_xiaomi_sm7350)
-and builds on the Qualcomm-aware Linux 7.3 work maintained by
-Suvojeet Sengupta. The original commit history, upstream
-copyright notices and licenses are retained. Other credits include Google
-(ACK), Qualcomm/CodeLinaro and the Linux kernel community.
+Build matching vendor modules and device trees for the same kernel release
+and module ABI before preparing an installation package.
 
 ACK contribution guide: [README.ACK.md](README.ACK.md).
 
