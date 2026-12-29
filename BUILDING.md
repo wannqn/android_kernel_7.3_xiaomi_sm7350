@@ -14,8 +14,9 @@ provide an equivalent toolchain and set PAHOLE if it is not on PATH.
 
     OUT=/absolute/separate/output ./build.sh configure
 
-The script requires a clean Git checkout, stamps the actual commit with the
-ACK Android release/KMI format and generates only:
+The script requires a clean Git checkout, refuses to overwrite an output
+from another commit (or an unstamped build), stamps the actual commit with
+the ACK Android release/KMI format and generates only:
 
     gki_defconfig vendor/renoir.config
 

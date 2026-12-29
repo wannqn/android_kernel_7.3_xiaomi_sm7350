@@ -54,6 +54,14 @@ if not args.print_only:
     dest = out/"localversion"
     if dest.is_symlink() or (dest.exists() and (not dest.is_file() or not re.fullmatch(r"-android\d+-\d+-g[0-9a-f]{12,40}(-dirty)?\n?", dest.read_text()))):
         die("refusing to replace non-ACK localversion file")
+    # A release configure must never replace another build's persisted stamp.
+    if args.require_clean and dest.exists() and dest.read_text().strip()!=stamp:
+        die("output belongs to a different source commit; select a fresh OUT")
+    if args.require_clean and not dest.exists() and any(
+        (out/name).exists() for name in (".config", "vmlinux", "Module.symvers",
+                                       "arch/arm64/boot/Image", "include/config/kernel.release")
+    ):
+        die("output has unstamped configuration or artifacts; select a fresh OUT")
     if not dest.exists() or dest.read_text()!=stamp+"\n":
         with tempfile.NamedTemporaryFile(mode="w", dir=out, prefix=".ack-stamp-",delete=False) as f:
             f.write(stamp+"\n")
