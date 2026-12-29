@@ -1,106 +1,38 @@
-# Linux 7.3 for redwood (SM7325)
+# Linux 7.3 for Xiaomi Renoir (SM7350)
 
-Kernel source for the Redmi Note 12 Pro 5G / POCO X5 Pro 5G (`redwood`,
-Snapdragon 778G, SM7325 "yupik"). It moves the Qualcomm lahaina/yupik
-platform of the redwood 6.18 kernel onto Android Common Kernel 7.3.
+Android Common Kernel android18-7.3, Linux 7.3.11, adapted for Xiaomi
+Mi 11 Lite 5G (Renoir, Snapdragon 780G / SM7350 / Shima).
 
-| | |
-|---|---|
-| Version | Downstream kernel 5.0 Stable, Linux 7.3.11 (`7.3.11-android18-downstream`), build #99 |
-| Base | ACK `android18-7.3`, with `android18-7.3-lts` (up to eeb97cbfb69f) and Linux stable 7.3.11 merged in |
-| Platform | Qualcomm common kernel delta and soc-repo drivers, from 6.18 |
-| Layout | GKI: generic code built in, SoC and board drivers as modules |
-| Config | `gki_defconfig` + `vendor/redwood.config` |
-| Toolchain | Android Clang 22.0.2 (r596125), Rust 1.88.0, bindgen 0.72.1 |
-| Tested on | PixelOS 17.2 (QPR2) |
+This release-source branch targets Renoir only. The generic ACK tree and
+shared Qualcomm drivers remain; unrelated upstream hardware codenames are
+not board support for this phone.
 
-Build #99 is the current stable release of the 7.3 kernel. The 6.18 kernel
-has been in use for longer and is still maintained:
-[redwood-6.18-kernel](https://github.com/xiaomi-sm7325-devs/redwood-6.18-kernel).
+## Build
 
-## Repositories
+The configuration consists of ACK gki_defconfig and exactly one phone
+fragment, arch/arm64/configs/vendor/renoir.config. The accepted V10 profile
+uses native scheduling (WALT and BORE disabled), the ACK 4 KiB suffix,
+Rust Binder and BTF.
 
-| Repository | Contents |
-|---|---|
-| **redwood-7.3-kernel** (this one) | The kernel |
-| [redwood-7.3-modules](https://github.com/xiaomi-sm7325-devs/redwood-7.3-modules) | Vendor and out-of-tree modules and their build scripts |
-| [redwood-7.3-devicetrees](https://github.com/xiaomi-sm7325-devs/redwood-7.3-devicetrees) | The SoC and redwood devicetrees (dtb and dtbo) and the port status |
+Use the pinned Android Clang/Rust toolchain in [BUILDING.md](BUILDING.md).
+Run ./build.sh configure to generate the config, and ./build.sh kernel to build
+the core Image and in-tree modules in a separate output directory.
 
-## Changes on top of ACK
+Vendor modules and device trees are maintained separately and must match the
+selected clean kernel commit and build ABI. A production installation package
+is a separate project; do not flash the core-only build outputs or reuse the
+archived temporary Android RAM staging images as production partition images.
 
-Platform
-- The redwood 6.18 platform: Qualcomm's common kernel changes, the soc-repo drivers and `vendor/redwood.config`
-- Core Qualcomm drivers (remoteproc, glink, smp2p, qmi, rpmh, clocks, SMMU, cpufreq) merged against their 7.3 versions
-- 7.3 boot fixes for yupik: 32-bit EL0 kept for the boringssl self test, and the shared GPIO scan disabled for the panel reset line
-- IOVA allocation in the fast SMMU and PCIe code fixed for the 7.x `bitmap_find_next_zero_area()`
-- qrtr: the 7.3 `af_qrtr.c` with the `vendor_qrtr` port check, so the modem receives the HELLO and both SIMs register
-- The Qualcomm USB audio offload service, adapted to 7.3, so calls work through USB-C headsets
+## Provenance
 
-Android
-- NetBpfLoad is given a 7.2 release from `newuname()`, so the QPR2 Tethering APEX loads its netd programs. To be removed once the ROM supports 7.3
-- Rust enabled for ashmem and the Rust Binder driver
-- BTF included
-- No callers left on the system workqueues 7.x deprecates
+The port takes platform knowledge from the working
+[ianchb Renoir 6.12 trees](https://github.com/ianchb/android_kernel_xiaomi_sm7350)
+and starts from the Qualcomm-aware
+[7.3 Redmi kernel reference](https://github.com/xiaomi-sm7325-devs/redwood-7.3-kernel)
+maintained by Suvojeet Sengupta. The original commit history, upstream
+copyright notices and licenses are retained. Other credits include Google
+(ACK), Qualcomm/CodeLinaro and the Linux kernel community.
 
-Scheduling
-- WALT disabled: EAS with schedutil, the CASS module and the TEO cpuidle governor
-- PELT with a 16 ms half-life, separate schedutil up and down rate limits, and the iowait boost off by default
-- BORE 7.0.4 by Masahito Suzuki, from build 70: short interactive tasks run ahead of long running ones. `kernel.sched_bore` controls it at runtime
-
-Memory and network
-- zram from the 7.4 development tree, by Sergey Senozhatsky: reads no longer wait for a compression stream
-- MGLRU, swap and EEVDF changes picked from 7.4
-- BBRv3 as the default TCP congestion control, with BBR still built in
-
-HyperOS
-- `mi_disp`, `millet`, `metis`, `migt` and `low_lat_mem` are shipped separately and installed only on HyperOS
-
-`git log --author=suvojeet` lists the redwood commits.
-
-## Building
-
-`build.sh` builds the kernel, the vendor modules, `dtbo.img` and a
-flashable zip on any x86_64 Linux machine, with a pinned
-toolchain it downloads itself.
-
-```sh
-git clone --depth=1 https://github.com/xiaomi-sm7325-devs/redwood-7.3-kernel
-cd redwood-7.3-kernel
-./build.sh
-```
-
-Output goes to `../redwood-73-build/dist`. See [BUILDING.md](BUILDING.md)
-for requirements, steps and options.
-
-## Installing
-
-Flash the zip from a compatible recovery on a supported ROM. It installs the kernel, dtbo and matching modules. Keep original working images before changing the kernel.
-
-## Updating
-
-`main` follows `android18-7.3` and `android18-7.3-lts` from
-`https://android.googlesource.com/kernel/common`. Each new sublevel changes
-the module vermagic, so the in-tree and vendor modules must be rebuilt
-with the Image.
-
-## Status
-
-Tracked in
-[redwood-7.3-devicetrees](https://github.com/xiaomi-sm7325-devs/redwood-7.3-devicetrees#status).
-
-- Working: boot, display, GPU, touch with double tap to wake, Wi-Fi, both SIMs with 5G, calls, speaker, earpiece, 3.5 mm and USB-C headphones (including calls through USB audio offload), camera, Bluetooth, fingerprint, sensors, charging
-- Not yet verified on 7.3: deep sleep over long idle periods
-
-## Credits
-
-- Google, for the Android Common Kernel
-- Qualcomm (CodeLinaro), for the lahaina/yupik platform
-- The Linux kernel community
-
-The ACK contribution guide is in [README.ACK.md](README.ACK.md).
-
-## License
+ACK contribution guide: [README.ACK.md](README.ACK.md).
 
 GPL-2.0, like the Linux kernel. See [COPYING](COPYING).
-
-Ported and maintained by Suvojeet Sengupta.

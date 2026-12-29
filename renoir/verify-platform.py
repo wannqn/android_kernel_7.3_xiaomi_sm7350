@@ -72,9 +72,11 @@ def main():
         "QCOM_SECURE_BUFFER":"m","QCOM_DMABUF_HEAPS":"m","QCOM_DMABUF_HEAPS_CMA":"y","SM_GCC_7350":"m",
         "SM_DISPCC_7350":"m","SM_CAMCC_7350":"m","SM_GPUCC_7350":"m","SM_VIDEOCC_7350":"m",
         "INTERCONNECT_QCOM_SHIMA":"m","PINCTRL_SHIMA":"m","PHY_QCOM_UFS_V4_LAHAINA":"m","QCOM_Q6V5_PAS":"m",
-        "PCI_MSM":"m","MHI_BUS":"m","SCHED_WALT":"n","SCHED_BORE":"n","REDWOOD_SPLASHCON":"n",
+        "PCI_MSM":"m","MHI_BUS":"m","SCHED_WALT":"n","SCHED_BORE":"n",
     }
     cfg=args.config.read_text();config={}
+    for removed in ("REDWOOD_SPLASHCON", "REDWOOD_NETMGRD_QGKI"):
+        require(not re.search(r"(?m)^(?:# )?CONFIG_"+removed+r"(?:=| is not set)", cfg), "removed board option "+removed)
     for key,value in required.items():
         m=re.search(r"^CONFIG_"+key+r'=(.*)$',cfg,re.M)
         actual=m.group(1) if m else ("n" if "# CONFIG_"+key+" is not set" in cfg.splitlines() else None)
